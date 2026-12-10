@@ -1,0 +1,251 @@
+% =====================================================================
+% Autonomous AI Agent Engineer Roadmap -- Master File
+% Compiler: pdfLaTeX (Overleaf: Menu > Compiler > pdfLaTeX)
+% Weekly files: months/monthN/weekW.tex (picked up automatically)
+% =====================================================================
+\documentclass[11pt,a4paper,oneside,openany]{report}
+
+% ---------- Encoding, fonts, layout ----------
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2.2cm,headheight=14pt]{geometry}
+\usepackage{fancyhdr}
+\usepackage{parskip}
+
+% ---------- Colors, tables, lists ----------
+\usepackage[table,dvipsnames]{xcolor}
+\usepackage{booktabs,tabularx,longtable,array}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=3pt}
+
+% ---------- Boxes and code ----------
+\usepackage[most]{tcolorbox}
+\usepackage{listings}
+
+% ---------- Links (hyperref loaded last) ----------
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{colorlinks=true,linkcolor=NavyBlue,urlcolor=RoyalBlue,
+  pdftitle={Autonomous AI Agent Engineer Roadmap}}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Autonomous AI Agent Engineer Roadmap}
+\fancyhead[R]{\small\nouppercase{\leftmark}}
+\fancyfoot[C]{\thepage}
+
+% ---------- Code style (keep listings ASCII-only under pdfLaTeX) ----------
+\lstdefinestyle{agentcode}{
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{NavyBlue}\bfseries,
+  commentstyle=\color{OliveGreen}\itshape,
+  stringstyle=\color{BrickRed},
+  numbers=left, numberstyle=\tiny\color{gray},
+  frame=single, rulecolor=\color{gray!40},
+  backgroundcolor=\color{gray!5},
+  breaklines=true, showstringspaces=false,
+  tabsize=4, columns=fullflexible, keepspaces=true
+}
+\lstset{style=agentcode,language=Python,
+  morekeywords={async,await,match,case}}
+
+% ---------- Course environments ----------
+\newtcolorbox{objectives}{enhanced,breakable,
+  title=Weekly Objectives,colback=blue!3,colframe=NavyBlue}
+
+% \begin{dayplan}{Monday: Title}
+%   \theory{...} \coding{...} \architecture{...}
+% \end{dayplan}
+\newtcolorbox{dayplan}[1]{enhanced,breakable,
+  title={#1 (4 h)},colback=gray!4,colframe=black!70}
+\newcommand{\theory}[1]{\par\textbf{Theory / Academic:} #1}
+\newcommand{\coding}[1]{\par\textbf{Hands-on Coding:} #1}
+\newcommand{\architecture}[1]{\par\textbf{Architecture / Communication:} #1}
+
+% Quizzes, answer keys, questionnaires
+\newlist{quiz}{enumerate}{1}
+\setlist[quiz]{label=\textbf{Q\arabic*.},leftmargin=*,resume=quizseries}
+\newlist{answerkey}{enumerate}{1}
+\setlist[answerkey]{label=\textbf{A\arabic*.},leftmargin=*,resume=answerseries}
+\newlist{defense}{enumerate}{1}
+\setlist[defense]{label=\textbf{D\arabic*.},leftmargin=*,resume=defenseseries}
+
+% \begin{project}{Level}{Title} \objective{} \stack{} \acceptance{} \discussion{}
+\newcounter{project}[chapter]
+\newtcolorbox{project}[2]{enhanced,breakable,
+  before upper={\refstepcounter{project}},
+  title={Project \thechapter.\the\numexpr\value{project}+1\relax\ [#1]: #2},
+  colback=green!3,colframe=ForestGreen!80!black}
+\newcommand{\objective}[1]{\par\textbf{Objective:} #1}
+\newcommand{\stack}[1]{\par\textbf{Tech Stack:} #1}
+\newcommand{\acceptance}[1]{\par\textbf{Acceptance Criteria:} #1}
+\newcommand{\discussion}[1]{\par\textbf{Developer Discussion Prompt:} #1}
+
+\newtcolorbox{adr}[1]{enhanced,breakable,
+  title={Architecture Decision Record: #1},colback=orange!4,
+  colframe=BurntOrange}
+
+% Bibliography block (per week) and verification flag
+\newlist{weekbib}{enumerate}{1}
+\setlist[weekbib]{label={[\arabic*]},leftmargin=*}
+\newcommand{\verify}{\textcolor{red}{\textbf{[VERIFY URL/EXACT TITLE]}}}
+
+% Include a week only if its file exists; otherwise show a placeholder line
+\newcommand{\weekfile}[2]{%
+  \IfFileExists{months/month#1/week#2.tex}%
+    {\input{months/month#1/week#2.tex}}%
+    {\par\textit{Week #2: not yet generated.}\par}}
+
+% =====================================================================
+\begin{document}
+
+\begin{titlepage}
+  \centering
+  \vspace*{4cm}
+  {\Huge\bfseries Autonomous AI Agent Engineer\par}
+  \vspace{0.6cm}
+  {\Large From True Novice to Senior in 24 Weeks\par}
+  \vspace{1.5cm}
+  {\large 4 h/day, Monday--Saturday \textbullet\ 24 h/week
+    \textbullet\ approx.\ 576--600 h\par}
+  \vfill
+  {\large \today\par}
+\end{titlepage}
+
+\tableofcontents
+
+% =====================================================================
+\chapter*{6-Month High-Level Syllabus}
+\addcontentsline{toc}{chapter}{6-Month High-Level Syllabus}
+\markboth{Syllabus}{Syllabus}
+
+\section*{Daily Rhythm (4 hours)}
+\begin{tabularx}{\linewidth}{@{}l c X@{}}
+\toprule
+\textbf{Block} & \textbf{Time} & \textbf{Focus}\\
+\midrule
+Theory / Academic & 1 h & Docs, papers, concepts\\
+Hands-on Coding & 2.5 h & Labs, tests, projects\\
+Architecture / Communication & 0.5 h & ADRs, diagrams, spoken defense\\
+\bottomrule
+\end{tabularx}
+
+\section*{Core Stack}
+\textbf{Language and tooling:} Python 3.11+, \texttt{asyncio}, type hints,
+Pydantic, \texttt{pytest}, Git, Docker.\\
+\textbf{Frameworks and protocols:} LangGraph, PydanticAI, OpenAI Agents SDK,
+Claude tool use, Model Context Protocol (MCP), CrewAI, AutoGen (legacy,
+comparative study only), Microsoft Agent Framework (survey).\\
+\textbf{Data and observability:} PostgreSQL + pgvector, Redis, OpenTelemetry.
+
+\begin{tcolorbox}[colback=red!3,colframe=BrickRed,title=Note on AutoGen]
+The \href{https://github.com/microsoft/autogen}{microsoft/autogen repository}
+is marked as archived and directs new users to Microsoft Agent Framework.
+It is studied here for its multi-agent patterns, not for new production work.
+\end{tcolorbox}
+
+% ---------- Month tables ----------
+\newcommand{\monthtable}[2]{%
+  \section*{#1}
+  \begin{tabularx}{\linewidth}{@{}c >{\raggedright\arraybackslash}p{4.4cm}
+      >{\raggedright\arraybackslash}X@{}}
+  \toprule
+  \textbf{Week} & \textbf{Theme} & \textbf{Key topics}\\
+  \midrule
+  #2
+  \bottomrule
+  \end{tabularx}}
+
+\monthtable{Month 1: Foundations (Novice to Agentic Builder)}{
+1 & Dev environment and Python basics & Terminal, Git, venv, types, control flow, functions\\
+2 & Software engineering in Python & Data structures, modules, OOP, errors, files, \texttt{pytest}\\
+3 & Typing, async, APIs & Type hints, Pydantic, \texttt{asyncio}, HTTP/REST, secrets\\
+4 & LLMs and the first agent & LLM APIs, structured outputs, tool use, single-agent loop\\
+}
+\textbf{Exit criterion:} a tested, typed, tool-using agent written without a framework.
+
+\monthtable{Month 2: Memory, RAG and Context Engineering}{
+5 & Data foundations & SQL, PostgreSQL, Docker Compose, embeddings, pgvector\\
+6 & Retrieval pipelines & Ingestion, chunking, hybrid search, reranking, retrieval metrics\\
+7 & Memory and state & Short- and long-term memory, Redis, Postgres, state schemas\\
+8 & Context engineering & Context budgets, compaction, agentic RAG, graph retrieval\\
+}
+\textbf{Exit criterion:} an agent with measured retrieval quality and persistent memory.
+
+\monthtable{Month 3: Multi-Agent Systems and Orchestration}{
+9 & LangGraph core & State graphs, routing, checkpoints, interrupts\\
+10 & Typed and SDK agents & PydanticAI, OpenAI Agents SDK, Claude tool use, handoffs\\
+11 & Coordination patterns & Supervisor, delegation, consensus, shared state, failure modes\\
+12 & Framework comparison & CrewAI, AutoGen (legacy), Agent Framework, selection ADRs\\
+}
+\textbf{Exit criterion:} a multi-agent system with a defended choice of framework.
+
+\monthtable{Month 4: Production Engineering and Reliability}{
+13 & Observability & OpenTelemetry traces, metrics, structured logs\\
+14 & Evaluation & Golden sets, deterministic evals, LLM-as-a-judge, CI gates\\
+15 & Security and guardrails & Prompt injection, least privilege, validation, red teaming\\
+16 & Performance and resilience & Latency, cost, caching, model routing, retries, idempotency\\
+}
+\textbf{Exit criterion:} an agent service with traces, eval gates and a threat model.
+
+\monthtable{Month 5: Advanced Autonomy and Protocols}{
+17 & Planning and reasoning & ReAct, Reflexion, Tree of Thoughts, MCTS\\
+18 & Self-correction and code execution & Verifiers, repair loops, Docker sandboxing\\
+19 & Model Context Protocol & MCP servers and clients, transports, authorization\\
+20 & Computer and browser use & GUI/web agents, action safety, recovery, evaluation\\
+}
+\textbf{Exit criterion:} a sandboxed, self-correcting agent exposed through MCP.
+
+\monthtable{Month 6: Enterprise Architecture and Mastery}{
+21 & Distributed agent systems & Queues, workers, durable execution, concurrency\\
+22 & Scale and governance & Multi-tenancy, HITL approvals, audit trails, data policy\\
+23 & System design defense & Design interviews, ADR review, incident drills; capstone build\\
+24 & Final capstone & Build completion, evals, hardening, deployment, oral defense\\
+}
+\textbf{Exit criterion:} a deployed autonomous multi-agent system, defended end to end.
+
+\section*{Weekly Deliverables}
+\begin{itemize}
+  \item Daily breakdown, Monday--Saturday.
+  \item At least 30 quiz questions (10 low, 10 medium, 10 advanced) with answer key.
+  \item Architecture defense questionnaire (3--5 questions per level).
+  \item At least 15 reinforcement projects (5 per level).
+  \item At least 5 curated resources (2025 to December 8, 2026).
+\end{itemize}
+
+\section*{Milestones}
+\begin{itemize}
+  \item \textbf{End of each month:} 5 semi-capstones (30 total), each with
+    \texttt{pytest} tests, logging/OpenTelemetry, Docker where applicable, and an ADR.
+  \item \textbf{End of Month 6:} one comprehensive final capstone: build,
+    evaluate, secure, deploy and defend.
+\end{itemize}
+
+% =====================================================================
+\part{Month 1: Foundations}
+\chapter{Month 1 Weekly Plans}
+\weekfile{1}{1} \weekfile{1}{2} \weekfile{1}{3} \weekfile{1}{4}
+
+\part{Month 2: Memory, RAG and Context Engineering}
+\chapter{Month 2 Weekly Plans}
+\weekfile{2}{5} \weekfile{2}{6} \weekfile{2}{7} \weekfile{2}{8}
+
+\part{Month 3: Multi-Agent Systems and Orchestration}
+\chapter{Month 3 Weekly Plans}
+\weekfile{3}{9} \weekfile{3}{10} \weekfile{3}{11} \weekfile{3}{12}
+
+\part{Month 4: Production Engineering and Reliability}
+\chapter{Month 4 Weekly Plans}
+\weekfile{4}{13} \weekfile{4}{14} \weekfile{4}{15} \weekfile{4}{16}
+
+\part{Month 5: Advanced Autonomy and Protocols}
+\chapter{Month 5 Weekly Plans}
+\weekfile{5}{17} \weekfile{5}{18} \weekfile{5}{19} \weekfile{5}{20}
+
+\part{Month 6: Enterprise Architecture and Mastery}
+\chapter{Month 6 Weekly Plans}
+\weekfile{6}{21} \weekfile{6}{22} \weekfile{6}{23} \weekfile{6}{24}
+
+\end{document}
