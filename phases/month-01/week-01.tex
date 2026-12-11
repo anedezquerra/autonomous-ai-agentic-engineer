@@ -1,0 +1,952 @@
+% =====================================================================
+% Month 1 / Week 1 -- Development Environment and Python Fundamentals
+% Included by phases/month-01.tex via \weekfile{01}{01}
+% =====================================================================
+\chapter[Week 1: Environment and Python Basics]{Week 1: Development Environment and Python Fundamentals}
+\resetweeknumbering
+
+\begin{objectives}
+By the end of this week the student can:
+\begin{itemize}
+  \item Install and verify Python 3.11 or newer, Git and a code editor, and
+        move around the file system from a terminal (PowerShell and bash).
+  \item Use Git every day: initialise a repository, stage, commit, inspect
+        history, branch, merge and ignore files.
+  \item Create an isolated virtual environment, install packages into it and
+        record dependencies so a teammate can reproduce the setup.
+  \item Write Python with the core value types, the four built-in
+        collections, conditionals, loops, functions and basic exceptions.
+  \item Write and run a first \texttt{pytest} test suite.
+  \item Build a bounded, deterministic ``tool loop'' (no LLM yet): the
+        skeleton every agent in this course will grow from.
+  \item Write a first Architecture Decision Record (ADR) and explain the
+        project setup to another developer in under three minutes.
+\end{itemize}
+\end{objectives}
+
+\textbf{Daily time budget:} Theory / Academic 1 h, Hands-on Coding 2.5 h,
+Architecture / Communication 0.5 h. Commit your work to Git at the end of
+every day; the commit history is part of the weekly evidence.
+
+% =====================================================================
+\section{Daily Breakdown}
+
+% ---------------------------------------------------------------------
+\begin{dayplan}{Monday: Machine Setup, the Terminal and a First Program}
+\theory{(1 h) How a Python program runs: source file, interpreter, the
+interactive REPL. What a shell is; absolute versus relative paths; what
+environment variables are and why \texttt{PATH} decides which
+\texttt{python} you get. Read chapters 1--3 of the official Python
+Tutorial.}
+\coding{(2.5 h) Install Python 3.11 or newer, Git and VS Code with the
+Python extension. Verify each tool from the terminal (listing below).
+Terminal drills: print the current directory, list files, create and
+enter folders, create and delete a file, in both PowerShell and bash
+(Git Bash or WSL on Windows). In the REPL, use Python as a calculator and
+call \texttt{print()} and \texttt{input()}. Write \texttt{hello.py} that
+asks for a name and prints a greeting; run it with
+\texttt{python hello.py}.}
+\architecture{(0.5 h) Start \texttt{journal.md}, your engineering
+journal for the whole course. Write one paragraph defining an agent as a
+loop that observes, decides and acts. Draw a three-box diagram:
+User $\rightarrow$ Python program $\rightarrow$ Tool (the file system).
+Explain the diagram aloud in two minutes, as if to a new teammate.}
+
+\medskip
+\textbf{Verification commands (PowerShell; the same commands work in bash):}
+\begin{lstlisting}[language={}]
+python --version          # expect Python 3.11.x or newer
+git --version
+Get-Location              # bash: pwd
+New-Item -ItemType Directory week1-lab   # bash: mkdir week1-lab
+Set-Location week1-lab    # bash: cd week1-lab
+python -c "import sys; print(sys.executable)"
+\end{lstlisting}
+\begin{lstlisting}
+# hello.py
+name = input("What is your name? ")
+print(f"Hello, {name}! Week 1 has started.")
+\end{lstlisting}
+\end{dayplan}
+
+% ---------------------------------------------------------------------
+\begin{dayplan}{Tuesday: Git Fundamentals and Python Values}
+\theory{(1 h) What version control solves. Git's three areas: working
+tree, staging area (index) and repository. A commit is a snapshot with a
+parent; a branch is a movable pointer to a commit. Read Pro Git chapters
+1--3.}
+\coding{(2.5 h) Configure your Git name and e-mail for commits. In
+\texttt{week1-lab}: \texttt{git init}, then practise \texttt{status},
+\texttt{add}, \texttt{commit}, \texttt{log --oneline}, \texttt{diff},
+\texttt{diff --staged}, \texttt{branch}, \texttt{switch} and
+\texttt{merge}. Add a \texttt{.gitignore}. Python values: \texttt{int},
+\texttt{float}, \texttt{str}, \texttt{bool}, \texttt{None}; operators
+including \texttt{//}, \texttt{\%} and \texttt{**}; f-strings;
+\texttt{type()}; converting user input with \texttt{int()} and
+\texttt{float()}.}
+\architecture{(0.5 h) Rewrite today's commit messages in the imperative
+mood with a reason (``Add greeting script so setup can be verified'').
+Explain the staging area to a peer with an analogy of your own. Draw the
+commit graph after creating, committing on, and merging a branch.}
+
+\medskip
+\begin{lstlisting}[language={}]
+git init
+git status
+git add hello.py
+git commit -m "Add greeting script to verify the toolchain"
+git switch -c feature/values
+# ... edit values.py ...
+git add values.py
+git commit -m "Add value-type experiments"
+git switch main        # older Git versions may name this branch master
+git merge feature/values
+git log --oneline --graph
+\end{lstlisting}
+\begin{lstlisting}[language={}]
+# .gitignore
+.venv/
+__pycache__/
+*.pyc
+.env
+.pytest_cache/
+\end{lstlisting}
+\end{dayplan}
+
+% ---------------------------------------------------------------------
+\begin{dayplan}{Wednesday: Virtual Environments, Packages and Collections}
+\theory{(1 h) Why projects need isolation: each project pins its own
+packages and interpreter. What \texttt{site-packages} is; how
+\texttt{sys.prefix} differs from \texttt{sys.base\_prefix} inside a
+virtual environment; why many Linux distributions now refuse
+\texttt{pip install} into the system Python (PEP 668).
+\texttt{requirements.txt} versus \texttt{pyproject.toml} at a high
+level. Read the \texttt{venv} documentation page.}
+\coding{(2.5 h) Create \texttt{.venv}, activate it, install
+\texttt{pytest} with \texttt{python -m pip}, record dependencies with
+\texttt{pip freeze}, delete the environment and rebuild it from the
+file. Collections: \texttt{list}, \texttt{tuple}, \texttt{dict},
+\texttt{set}; indexing and slicing; common methods; the \texttt{in}
+operator; mutability; aliasing (two names, one object) and
+\texttt{copy()}.}
+\architecture{(0.5 h) Write the ``Getting started'' section of the lab
+\texttt{README.md} so a newcomer on Windows or Linux can reproduce your
+environment. Ask a peer (or a fresh terminal session) to follow it word
+for word and fix every step that fails.}
+
+\medskip
+\begin{lstlisting}[language={}]
+# PowerShell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install pytest
+python -m pip freeze > requirements.txt
+
+# bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+\end{lstlisting}
+\textit{If PowerShell blocks the activation script, you can skip activation
+and call the environment's interpreter directly, for example
+\texttt{.\textbackslash.venv\textbackslash Scripts\textbackslash python.exe -m pytest}.}
+\end{dayplan}
+
+% ---------------------------------------------------------------------
+\begin{dayplan}{Thursday: Control Flow and the Shape of a Loop}
+\theory{(1 h) \texttt{if}/\texttt{elif}/\texttt{else}; truthiness of
+empty and non-empty values; chained comparisons; \texttt{for} and
+\texttt{while}; \texttt{range}, \texttt{enumerate}, \texttt{zip};
+\texttt{break}, \texttt{continue} and the \texttt{else} clause of loops;
+list and dict comprehensions. Preview: an agent is a bounded loop of
+observe $\rightarrow$ decide $\rightarrow$ act.}
+\coding{(2.5 h) Exercises: FizzBuzz and two variants of your own; an
+input-validation loop that allows at most three attempts; rewrite three
+\texttt{for} loops as comprehensions; iterate over two lists together
+with \texttt{zip}; number lines with \texttt{enumerate}. Translate the
+pseudocode of a bounded loop into Python (listing below).}
+\architecture{(0.5 h) Draw a flowchart of the bounded loop with its three
+exits: goal reached, step budget exhausted, unrecoverable error. Write
+three sentences in the journal on why every loop that calls an outside
+system needs a budget.}
+
+\medskip
+\begin{lstlisting}
+MAX_ATTEMPTS = 3
+
+for attempt in range(1, MAX_ATTEMPTS + 1):
+    raw = input("Enter a positive integer: ")
+    if raw.isdigit() and int(raw) > 0:
+        value = int(raw)
+        print(f"Accepted {value} on attempt {attempt}.")
+        break
+    print("Not a positive integer, try again.")
+else:
+    # Runs only when the loop finished without 'break'.
+    print("Too many invalid attempts; stopping.")
+\end{lstlisting}
+\end{dayplan}
+
+% ---------------------------------------------------------------------
+\begin{dayplan}{Friday: Functions, Errors and First Tests}
+\theory{(1 h) Defining functions; positional, keyword, default,
+\texttt{*args}, \texttt{**kwargs} and keyword-only parameters;
+\texttt{return}; scope and the LEGB rule; docstrings; type hints as
+machine-checkable documentation; exceptions with
+\texttt{try}/\texttt{except}/\texttt{else}/\texttt{finally} and
+\texttt{raise}; ``ask forgiveness'' (EAFP) versus ``look before you leap''
+(LBYL).}
+\coding{(2.5 h) Move Thursday's scripts into functions inside a module
+\texttt{tools.py}. Add type hints and docstrings. Raise
+\texttt{ValueError} for bad input instead of printing. Write
+\texttt{test\_tools.py} with at least one passing test and one
+\texttt{pytest.raises} test per function. Run
+\texttt{python -m pytest -q} until everything is green.}
+\architecture{(0.5 h) Review a peer's function (or one of your own from
+Monday) using a four-point checklist: clear names, one responsibility,
+explicit errors, tests. Write the review as three comments: one strength,
+one required change, one optional suggestion.}
+
+\medskip
+\begin{lstlisting}
+# tools.py
+def calculator(expr: str) -> str:
+    """Evaluate 'a op b' where op is + or *. Return the result as text."""
+    parts = expr.split()
+    if len(parts) != 3:
+        raise ValueError(f"expected 'a op b', got {expr!r}")
+    a, op, b = parts
+    x, y = float(a), float(b)
+    if op == "+":
+        return str(x + y)
+    if op == "*":
+        return str(x * y)
+    raise ValueError(f"unsupported operator: {op!r}")
+\end{lstlisting}
+\begin{lstlisting}
+# test_tools.py
+import pytest
+
+from tools import calculator
+
+
+def test_addition() -> None:
+    assert calculator("2 + 3") == "5.0"
+
+
+def test_rejects_unknown_operator() -> None:
+    with pytest.raises(ValueError):
+        calculator("2 ^ 3")
+
+
+def test_rejects_malformed_input() -> None:
+    with pytest.raises(ValueError):
+        calculator("2+3")
+\end{lstlisting}
+\end{dayplan}
+
+% ---------------------------------------------------------------------
+\begin{dayplan}{Saturday: Integration Lab, First ADR and Weekly Review}
+\theory{(1 h) Closed-book quiz: the 30 questions in this chapter (45
+minutes), then 15 minutes marking against the answer key. Write every
+missed concept into the journal with a one-line correction.}
+\coding{(2.5 h) On a branch \texttt{feature/tool-loop}, build the
+deterministic tool loop below. It runs a fixed plan of tool calls, looks
+tools up in a registry, records an observation per step, turns errors
+into observations instead of crashing, and stops at a step budget. Add
+tests for: a successful plan, an unknown tool, a failing tool, and a
+plan longer than the budget. Merge into \texttt{main} when green.}
+\architecture{(0.5 h) Write ADR-000 (template below). Record a
+three-minute walkthrough of the repository: layout, how to set it up,
+how to run the tests, and what the tool loop does. Finish with a
+five-line retrospective: what worked, what did not, what changes next
+week.}
+
+\medskip
+\begin{lstlisting}
+# tool_loop.py
+from collections.abc import Callable
+
+from tools import calculator
+
+Tool = Callable[[str], str]
+
+TOOLS: dict[str, Tool] = {
+    "calc": calculator,
+    "echo": lambda text: text,
+}
+
+
+def run_plan(plan: list[tuple[str, str]], max_steps: int = 5) -> list[str]:
+    """Run (tool_name, argument) steps in order and return observations."""
+    observations: list[str] = []
+    for step, (tool_name, argument) in enumerate(plan, start=1):
+        if step > max_steps:
+            observations.append("stopped: step budget exhausted")
+            break
+        tool = TOOLS.get(tool_name)
+        if tool is None:
+            observations.append(f"error: unknown tool {tool_name!r}")
+            continue
+        try:
+            observations.append(tool(argument))
+        except ValueError as exc:
+            observations.append(f"error: {exc}")
+    return observations
+
+
+if __name__ == "__main__":
+    for line in run_plan([("calc", "2 + 3"), ("echo", "done"), ("web", "x")]):
+        print(line)
+\end{lstlisting}
+
+\begin{adr}{ADR-000: Project Toolchain for the Course Labs}
+\textbf{Status:} Accepted (Week 1).
+
+\textbf{Context:} Labs must run the same way on Windows and Linux, be
+reviewable by others, and grow over 24 weeks into a production agent
+system.
+
+\textbf{Decision:} Python 3.11 or newer; one virtual environment per
+project in \texttt{.venv} (never committed); dependencies recorded in a
+file committed to Git; \texttt{pytest} for tests; Git with short-lived
+feature branches merged into \texttt{main}.
+
+\textbf{Alternatives considered:} Installing packages into the system
+Python (rejected: conflicts between projects, blocked on some systems by
+PEP 668); a newer environment manager such as \texttt{uv} (deferred:
+revisit once the basics are solid); no tests until later (rejected:
+agents fail in ways that only tests catch early).
+
+\textbf{Consequences:} Setup takes a few extra commands, which the README
+documents; every lab is reproducible from a fresh clone; test habits start
+on day one.
+\end{adr}
+\end{dayplan}
+
+% =====================================================================
+\section{Quizzes}
+
+\subsection{Low Complexity (syntax, core concepts, definitions)}
+\begin{quiz}
+\item Which command creates a virtual environment in a folder named
+  \texttt{.venv} using the current interpreter?
+  \begin{enumerate}[label=(\alph*),nosep]
+    \item \texttt{pip install venv .venv}
+    \item \texttt{python -m venv .venv}
+    \item \texttt{git venv .venv}
+    \item \texttt{python --venv .venv}
+  \end{enumerate}
+\item What is \texttt{type(3 / 2)} in Python 3?
+  \begin{enumerate}[label=(\alph*),nosep]
+    \item \texttt{int}
+    \item \texttt{float}
+    \item \texttt{fractions.Fraction}
+    \item \texttt{decimal.Decimal}
+  \end{enumerate}
+\item What does \texttt{git add notes.txt} do?
+  \begin{enumerate}[label=(\alph*),nosep]
+    \item Creates a commit containing \texttt{notes.txt}
+    \item Uploads \texttt{notes.txt} to the remote repository
+    \item Records the current content of \texttt{notes.txt} in the staging area
+    \item Tells Git to ignore \texttt{notes.txt}
+  \end{enumerate}
+\item What does \texttt{print("agent"[1:4])} print?
+\item Which of these built-in types is immutable?
+  \begin{enumerate}[label=(\alph*),nosep]
+    \item \texttt{list}
+    \item \texttt{dict}
+    \item \texttt{tuple}
+    \item \texttt{set}
+  \end{enumerate}
+\item What is the value of \texttt{bool([])}?
+\item Which keyword starts a function definition in Python?
+\item What is \texttt{len(\{"a": 1, "b": 2, "a": 3\})}?
+\item Which file lists the paths that Git should not track?
+\item Which values does \texttt{list(range(2, 10, 3))} contain?
+\end{quiz}
+
+\subsection{Medium Complexity (debugging, integration, edge cases)}
+\begin{quiz}
+\item What do the two \texttt{print} calls output, and why?
+\begin{lstlisting}
+def add_item(item, bucket=[]):
+    bucket.append(item)
+    return bucket
+
+print(add_item("a"))
+print(add_item("b"))
+\end{lstlisting}
+\item What does \texttt{0.1 + 0.2 == 0.3} evaluate to, and how should you
+  compare two floats instead?
+\item What is printed?
+\begin{lstlisting}
+grid = [[0] * 2] * 2
+grid[0][0] = 1
+print(grid)
+\end{lstlisting}
+\item You ran \texttt{pip install requests}, but \texttt{python app.py}
+  still fails with \texttt{ModuleNotFoundError: No module named
+  'requests'}. What is the most likely cause, and which command form
+  prevents it?
+\item You committed locally but forgot to include \texttt{tools.py}. The
+  commit has not been pushed. Which commands add the file to that same
+  commit?
+\item What happens when this code runs?
+\begin{lstlisting}
+count = 0
+
+def increment():
+    count += 1
+
+increment()
+\end{lstlisting}
+\item What is printed?
+\begin{lstlisting}
+for i in range(3):
+    pass
+print(i)
+\end{lstlisting}
+\item What does \texttt{int("3.5")} do, and how would you convert the
+  text \texttt{"3.5"} to the integer \texttt{3} on purpose?
+\item What happens when this code runs, and how do you fix it?
+\begin{lstlisting}
+scores = {"a": 1, "b": 2}
+for key in scores:
+    if scores[key] == 1:
+        del scores[key]
+\end{lstlisting}
+\item You edited \texttt{tools.py} and ran \texttt{git add tools.py}.
+  Now \texttt{git diff} prints nothing. Where did your changes go, and
+  which command shows them?
+\end{quiz}
+
+\subsection{Advanced Complexity (system design, failure modes, optimization)}
+\begin{quiz}
+\item A loop calls a tool repeatedly until the tool returns
+  \texttt{"done"}. Which safeguard matters most, and what failure does it
+  prevent?
+  \begin{enumerate}[label=(\alph*),nosep]
+    \item Printing every result
+    \item A maximum step count (budget) with an explicit stop reason
+    \item Running the loop inside a function
+    \item Using \texttt{while True} instead of \texttt{for}
+  \end{enumerate}
+\item You committed an API key in \texttt{config.py} and pushed it to a
+  shared remote. What is the correct first action?
+  \begin{enumerate}[label=(\alph*),nosep]
+    \item Delete the line and push a new commit
+    \item Make the repository private
+    \item Revoke or rotate the key at the provider, then remove it from
+          history and move secrets to the environment
+    \item Add \texttt{config.py} to \texttt{.gitignore}
+  \end{enumerate}
+\item A crawler-style agent must check, millions of times, whether a URL
+  has already been visited. Which structure should hold the visited URLs,
+  and what is the cost difference?
+\item A teammate's setup behaves differently from yours although both use
+  the same \texttt{requirements.txt}, which contains the unpinned line
+  \texttt{requests}. Explain the failure and the fix.
+\item On a recent Linux distribution, \texttt{pip install pytest} into the
+  system Python fails with an \texttt{externally-managed-environment}
+  error. What is the right response, and why is
+  \texttt{--break-system-packages} the wrong one?
+\item A function \texttt{parse\_price(text)} returns \texttt{-1} when it
+  cannot parse its input. Describe the failure this design invites in a
+  system that sums prices, and the better design.
+\item A naive recursive \texttt{fib(n)} takes seconds for $n = 35$ and
+  \texttt{fib(5000)} crashes. Explain both problems and one fix for each.
+\item A tool call fails because of a brief network error. The current code
+  retries immediately, up to 100 times. What can go wrong, and what retry
+  policy should replace it?
+\item On Windows, \texttt{open("notes.md").read()} raises
+  \texttt{UnicodeDecodeError} for a file that opens fine on Linux. Why,
+  and what is the portable fix?
+\item In a team using both Windows and Linux, a one-line change shows up
+  in Git as every line of the file changed. What is the likely cause, and
+  how is it fixed at the repository level?
+\end{quiz}
+
+% =====================================================================
+\section{Answer Key}
+\resetweeknumbering
+\begin{answerkey}
+\item \textbf{(b)} \texttt{python -m venv .venv} runs the standard-library
+  \texttt{venv} module with the interpreter you invoked, so the
+  environment uses that exact Python.
+\item \textbf{(b)} \texttt{/} is true division and always returns a
+  \texttt{float} (\texttt{1.5}); \texttt{//} is floor division.
+\item \textbf{(c)} \texttt{git add} copies the file's current content
+  into the staging area (index); \texttt{git commit} then records the
+  staged snapshot.
+\item \texttt{gen}. Slicing includes the start index and excludes the
+  stop index: characters 1, 2, 3 of \texttt{a-g-e-n-t}.
+\item \textbf{(c)} \texttt{tuple}. Tuples cannot be changed after creation,
+  which is why they can be dictionary keys; lists, dicts and sets can.
+\item \texttt{False}. Empty containers, \texttt{0}, \texttt{""} and
+  \texttt{None} are falsy.
+\item \texttt{def}.
+\item \texttt{2}. A dict literal with a repeated key keeps one entry; the
+  last value (\texttt{3}) wins.
+\item \texttt{.gitignore}. It only affects files Git does not already
+  track; a tracked file must be removed from the index with
+  \texttt{git rm --cached}.
+\item \texttt{[2, 5, 8]}. Start at 2, step 3, stop before 10.
+\item \texttt{['a']} then \texttt{['a', 'b']}. The default list is created
+  once, when the function is defined, and shared across calls. Use
+  \texttt{bucket=None} and create a new list inside the function.
+\item \texttt{False}: binary floating point cannot represent 0.1 or 0.2
+  exactly. Compare with \texttt{math.isclose(a, b)}, or use
+  \texttt{decimal.Decimal} when exact decimal arithmetic is required
+  (money, cost accounting).
+\item \texttt{[[1, 0], [1, 0]]}. Multiplying the outer list copies the
+  reference, so both rows are the same list. Build rows independently:
+  \texttt{[[0] * 2 for \_ in range(2)]}.
+\item \texttt{pip} and \texttt{python} belong to different interpreters
+  (for example, the venv is not active, or \texttt{pip} resolves to another
+  installation). \texttt{python -m pip install requests} installs into
+  the interpreter you will run.
+\item \texttt{git add tools.py} then \texttt{git commit --amend}.
+  Amending rewrites the commit, which is safe only because it has not been
+  pushed.
+\item \texttt{UnboundLocalError}. Assigning to \texttt{count} inside the
+  function makes it local, so \texttt{count += 1} reads a local that has
+  no value yet. Pass the value in and return the new value (preferred), or
+  declare \texttt{global count}.
+\item \texttt{2}. A \texttt{for} loop variable remains bound to its last
+  value after the loop ends; Python has no block scope.
+\item It raises \texttt{ValueError}: \texttt{int()} parses whole-number
+  text only. Use \texttt{int(float("3.5"))} to truncate, or
+  \texttt{round(float("3.5"))} to round, and say which you mean.
+\item \texttt{RuntimeError: dictionary changed size during iteration}.
+  Iterate over a snapshot (\texttt{for key in list(scores):}) or build a
+  new dict:
+  \texttt{\{k: v for k, v in scores.items() if v != 1\}}.
+\item The changes are staged. \texttt{git diff} compares the working tree
+  with the staging area; \texttt{git diff --staged} compares the staging
+  area with the last commit.
+\item \textbf{(b)} A step budget guarantees termination. Without it, a tool
+  that never returns \texttt{"done"} loops forever, which in an LLM agent
+  also means unbounded cost. The stop reason makes the outcome observable.
+\item \textbf{(c)} Once pushed, the key must be treated as compromised:
+  clones and caches may already hold it, and a new commit leaves it in
+  history. Revoke or rotate it first, then rewrite history if policy
+  requires, and load secrets from environment variables or a secrets
+  manager.
+\item A \texttt{set}. Membership tests on a set take constant time on
+  average (hashing); on a list they scan every element, $O(n)$, so
+  millions of checks on a large list grow quadratically overall.
+\item An unpinned requirement installs whatever version is newest at
+  install time, so two installs on different days can differ. Pin exact
+  versions (\texttt{requests==X.Y.Z}) or use a lock file, and record the
+  Python version too.
+\item Create a virtual environment and install there. PEP 668 lets a
+  distribution protect the Python its own tools depend on;
+  \texttt{--break-system-packages} overrides that protection and can break
+  system tools.
+\item A sentinel value is easy to ignore: \texttt{-1} gets summed into a
+  total and silently corrupts it. Raise \texttt{ValueError} so the caller
+  must handle the failure, or return \texttt{None} with a type hint of
+  \texttt{float | None} so the type checker forces a check.
+\item Naive recursion recomputes the same subproblems, so the running time
+  grows exponentially; memoise with \texttt{functools.cache} or iterate,
+  for $O(n)$. Deep recursion hits the interpreter's recursion limit
+  (default 1000) and raises \texttt{RecursionError}; an iterative loop
+  avoids it.
+\item Immediate retries hammer a service that is already struggling, can
+  trigger rate limits, and waste time on errors that will never succeed.
+  Use a small number of retries with exponential backoff plus random
+  jitter, and retry only errors known to be transient.
+\item Without an \texttt{encoding} argument, \texttt{open()} uses the
+  platform's preferred encoding, which on Windows is often not UTF-8.
+  Always pass \texttt{encoding="utf-8"} for text files.
+\item Line endings: Windows editors may write CRLF where the file has LF,
+  so every line differs. Add a \texttt{.gitattributes} file (for example
+  \texttt{* text=auto}) so Git normalises line endings for everyone,
+  regardless of personal settings.
+\end{answerkey}
+
+% =====================================================================
+\section{Architecture Defense Questionnaire}
+\resetweeknumbering
+Answer in writing (half a page each), then defend two answers aloud. Each
+question lists what a strong answer covers.
+
+\subsection{Low Complexity}
+\begin{defense}
+\item Why does each project get its own virtual environment instead of
+  sharing one global installation? \emph{Strong answer covers:} version
+  conflicts between projects, reproducibility, protecting the system
+  Python, easy deletion and rebuild.
+\item Explain the difference between the working tree, the staging area
+  and a commit to a developer who has only used ``save'' in an editor.
+  \emph{Strong answer covers:} three states, why staging lets you craft
+  focused commits, history as snapshots.
+\item Why write tests for a 15-line function? \emph{Strong answer
+  covers:} tests as executable specification, safe refactoring, catching
+  edge cases, cheap now versus expensive later.
+\item What belongs in \texttt{.gitignore} for a Python project, and what
+  must never be committed? \emph{Strong answer covers:} environments,
+  caches, build output, secrets such as \texttt{.env}; the difference
+  between ``ignored'' and ``never committed''.
+\end{defense}
+
+\subsection{Medium Complexity}
+\begin{defense}
+\item Defend raising exceptions over returning error codes in
+  \texttt{calculator}. When would returning a value such as \texttt{None}
+  be the better choice? \emph{Strong answer covers:} failures cannot be
+  silently ignored, stack traces, expected versus exceptional absence,
+  type hints that force checks.
+\item Your tool loop turns tool errors into observations instead of
+  letting them crash the program. Argue for this design, then argue
+  against it. \emph{Strong answer covers:} resilience and visibility of
+  partial progress versus hiding bugs; which errors should still crash.
+\item A teammate wants to commit straight to \texttt{main}. Make the case
+  for short-lived feature branches in a team of two. \emph{Strong answer
+  covers:} review before merge, a main branch that always works,
+  isolation of experiments, cost versus benefit at small team size.
+\item Why record dependencies in a file under version control rather than
+  in the README? \emph{Strong answer covers:} machine-readable,
+  reproducible installs, change history, automation in later CI.
+\end{defense}
+
+\subsection{Advanced Complexity}
+\begin{defense}
+\item The deterministic tool loop is the skeleton of an LLM agent. Which
+  parts stay the same when a model chooses the next tool, and which parts
+  must change? \emph{Strong answer covers:} registry, budget, observations
+  and error handling stay; the fixed plan becomes a decision step; new
+  risks such as invalid tool names, bad arguments and cost.
+\item Design the stop conditions for a loop that calls paid external
+  services. Which conditions would you add beyond a step budget, and how
+  would you report why it stopped? \emph{Strong answer covers:} time and
+  cost budgets, repeated-action detection, explicit stop reasons,
+  observability.
+\item A secret was pushed to a shared repository. Walk through the
+  incident response and the process change that prevents a repeat.
+  \emph{Strong answer covers:} rotate first, assess exposure, rewrite
+  history, environment variables, pre-commit secret scanning, a blameless
+  write-up.
+\item Defend ADR-000 against a senior developer who says ``just use
+  Docker for everything from day one.'' \emph{Strong answer covers:}
+  learning curve versus benefit at Week 1, what Docker adds later
+  (system dependencies, deployment parity), keeping decisions reversible
+  and revisiting them in a later ADR.
+\end{defense}
+
+% =====================================================================
+\section{Reinforcement Projects}
+Each project lives in its own folder of the Week 1 repository, has its own
+tests where code is involved, and is committed on a feature branch.
+
+\subsection{Low Complexity}
+
+\begin{project}{Low}{Environment Self-Check Script}
+\objective{Write \texttt{env\_check.py}, which reports the Python version,
+the interpreter path, whether a virtual environment is active, and the
+installed Git version.}
+\stack{Python 3.11+, \texttt{sys}, \texttt{platform}, \texttt{subprocess},
+\texttt{shutil.which}.}
+\acceptance{\begin{itemize}[nosep]
+  \item Prints each item on its own labelled line.
+  \item Detects an active virtual environment by comparing
+        \texttt{sys.prefix} with \texttt{sys.base\_prefix}.
+  \item Exits with status 1 and a clear message if the Python version is
+        below 3.11 or Git is missing.
+  \item Runs unchanged on Windows and Linux.
+\end{itemize}}
+\discussion{Why is ``check the environment first'' worth automating, and
+what would you add before handing this script to a new team member?}
+\end{project}
+
+\begin{project}{Low}{Git History Practice Repository}
+\objective{Build a small repository whose history demonstrates the core
+Git workflow.}
+\stack{Git, Markdown.}
+\acceptance{\begin{itemize}[nosep]
+  \item At least five commits with imperative, explanatory messages.
+  \item One feature branch merged into \texttt{main}.
+  \item A \texttt{.gitignore} that ignores \texttt{.venv/},
+        \texttt{\_\_pycache\_\_/} and \texttt{.env}.
+  \item A README describing the history, with the output of
+        \texttt{git log --oneline --graph} pasted in.
+\end{itemize}}
+\discussion{Walk a teammate through the history. Which commit would you
+split or merge with hindsight, and why?}
+\end{project}
+
+\begin{project}{Low}{Unit Converter CLI}
+\objective{Convert temperatures (C/F) and distances (km/mi) from the
+command line using small, tested functions.}
+\stack{Python 3.11+, \texttt{argparse}, \texttt{pytest}.}
+\acceptance{\begin{itemize}[nosep]
+  \item One pure function per conversion, each with type hints and a
+        docstring.
+  \item Invalid units or non-numeric values produce a clear error message
+        and a non-zero exit code.
+  \item At least six tests, including a round trip (C to F to C) compared
+        with \texttt{math.isclose}.
+\end{itemize}}
+\discussion{Why keep conversion logic separate from argument parsing? How
+does that separation make the code easier to test and reuse?}
+\end{project}
+
+\begin{project}{Low}{Word Frequency Counter}
+\objective{Read a UTF-8 text file and print the ten most common words with
+their counts.}
+\stack{Python 3.11+, \texttt{pathlib}, \texttt{collections.Counter},
+\texttt{pytest}.}
+\acceptance{\begin{itemize}[nosep]
+  \item Opens files with \texttt{encoding="utf-8"}.
+  \item Normalises case and strips punctuation before counting.
+  \item A missing file produces a friendly message, not a traceback.
+  \item Tests use a small fixture file created with \texttt{tmp\_path}.
+\end{itemize}}
+\discussion{Which normalisation choices (case, punctuation, hyphens)
+change the result, and how would you document them for users?}
+\end{project}
+
+\begin{project}{Low}{Bounded Number-Guessing Game}
+\objective{A guessing game with a fixed attempt budget and input
+validation.}
+\stack{Python 3.11+, \texttt{random}, \texttt{pytest}.}
+\acceptance{\begin{itemize}[nosep]
+  \item At most seven attempts, with a clear message when the budget runs
+        out.
+  \item Non-numeric input is rejected without using up an attempt.
+  \item Game logic is a function that takes the secret and a list of
+        guesses, so tests need no keyboard input or randomness.
+  \item A seeded random generator makes manual runs reproducible.
+\end{itemize}}
+\discussion{How does injecting the secret and guesses make the code
+testable? Where else will ``inject what varies'' matter in agent code?}
+\end{project}
+
+\subsection{Medium Complexity}
+
+\begin{project}{Medium}{To-Do CLI with JSON Persistence}
+\objective{A command-line to-do list (add, list, complete, delete) that
+stores its state in a JSON file.}
+\stack{Python 3.11+, \texttt{argparse}, \texttt{json}, \texttt{pathlib},
+\texttt{pytest}.}
+\acceptance{\begin{itemize}[nosep]
+  \item Each task has an integer id, a title and a done flag.
+  \item A missing file is treated as an empty list; a corrupted file
+        produces a clear error and is not overwritten.
+  \item Writes go to a temporary file that then replaces the original, so
+        a crash never leaves half-written JSON.
+  \item At least eight tests using \texttt{tmp\_path}.
+\end{itemize}}
+\discussion{Explain why the write is done through a temporary file. What
+does that protect against, and what does it not protect against?}
+\end{project}
+
+\begin{project}{Medium}{Log File Analyzer}
+\objective{Parse a log file with lines like
+\texttt{2026-01-05 10:00:01 ERROR db timeout} and summarise it.}
+\stack{Python 3.11+, \texttt{pathlib}, \texttt{collections},
+\texttt{pytest}.}
+\acceptance{\begin{itemize}[nosep]
+  \item Counts lines per level (DEBUG, INFO, WARNING, ERROR).
+  \item Lists the five most frequent ERROR messages.
+  \item Malformed lines are counted and reported, not silently dropped.
+  \item Tests cover an empty file, a file of only malformed lines and a
+        mixed file.
+\end{itemize}}
+\discussion{Why report malformed lines instead of skipping them? Relate
+this to how an agent should treat tool output it cannot parse.}
+\end{project}
+
+\begin{project}{Medium}{Tool Registry and Dispatcher}
+\objective{A text menu that dispatches commands to functions held in a
+dictionary-based registry.}
+\stack{Python 3.11+, \texttt{collections.abc.Callable}, type hints,
+\texttt{pytest}.}
+\acceptance{\begin{itemize}[nosep]
+  \item At least four tools registered by name, each with a one-line
+        description shown by a \texttt{help} command.
+  \item Unknown tools and tool exceptions produce error messages and the
+        menu keeps running.
+  \item Registering a duplicate name raises \texttt{ValueError}.
+  \item Dispatch logic is tested without any keyboard input.
+\end{itemize}}
+\discussion{A registry decouples ``which tools exist'' from ``how tools
+are called''. Explain the benefit to a teammate who would prefer a long
+\texttt{if}/\texttt{elif} chain.}
+\end{project}
+
+\begin{project}{Medium}{Token Cost Calculator with Decimal}
+\objective{Estimate the cost of LLM calls from token counts and per-million
+token prices supplied in a configuration file.}
+\stack{Python 3.11+, \texttt{decimal}, \texttt{json}, \texttt{pytest}.}
+\acceptance{\begin{itemize}[nosep]
+  \item Prices are read from a JSON file you write yourself (example
+        values only, clearly labelled as such), never hard-coded.
+  \item All money arithmetic uses \texttt{Decimal} built from strings.
+  \item Separate input and output token prices; totals rounded to a
+        stated number of places with a stated rounding mode.
+  \item Tests show that the float version and the Decimal version can
+        disagree, and that the Decimal version matches hand calculation.
+\end{itemize}}
+\discussion{Why must cost tracking avoid floats? Who in a company would
+care about a rounding error of a fraction of a cent per call?}
+\end{project}
+
+\begin{project}{Medium}{Pre-Commit Secret Scanner}
+\objective{A script that scans the files staged for commit for patterns
+that look like secrets and refuses the commit if any are found.}
+\stack{Python 3.11+, \texttt{subprocess}, \texttt{re}, Git,
+\texttt{pytest}.}
+\acceptance{\begin{itemize}[nosep]
+  \item Gets staged files from \texttt{git diff --cached --name-only}.
+  \item Flags at least three patterns (for example
+        \texttt{API\_KEY=}, \texttt{password=}, long random-looking
+        tokens) and prints the file and line number, but never the
+        matched value itself.
+  \item Exits non-zero when a match is found.
+  \item Tests use fake, obviously invalid values only.
+\end{itemize}}
+\discussion{What are the false positives and false negatives of pattern
+matching? Why should this complement, not replace, rotating leaked keys?}
+\end{project}
+
+\subsection{Advanced Complexity}
+
+\begin{project}{Advanced}{Deterministic Agent Loop with Stop Reasons}
+\objective{Extend Saturday's tool loop into a reusable module that returns
+a structured result with an explicit stop reason.}
+\stack{Python 3.11+, \texttt{dataclasses}, \texttt{collections.abc},
+\texttt{pytest}.}
+\acceptance{\begin{itemize}[nosep]
+  \item The result is a dataclass holding the observations and one stop
+        reason: \texttt{completed}, \texttt{budget\_exhausted} or
+        \texttt{too\_many\_errors}.
+  \item Stops after a configurable number of consecutive errors.
+  \item Detects the same tool call repeated three times in a row and
+        stops with its own reason.
+  \item At least one test per stop reason; 100\% of branches in the loop
+        function are exercised.
+\end{itemize}}
+\discussion{Present the stop reasons as a contract to the team. Which
+component downstream needs each reason, and what would it do with it?}
+\end{project}
+
+\begin{project}{Advanced}{Retry Helper with Backoff and Jitter}
+\objective{A function that retries a callable on chosen exception types
+with exponential backoff and random jitter.}
+\stack{Python 3.11+, \texttt{random}, \texttt{time}, \texttt{pytest}.}
+\acceptance{\begin{itemize}[nosep]
+  \item Parameters: maximum attempts, base delay, maximum delay and the
+        exception types to retry.
+  \item Exceptions not in the retry list are raised immediately.
+  \item The sleep function and random source are injectable, so tests run
+        instantly and deterministically.
+  \item Tests assert the exact sequence of delays for a seeded run and
+        that the last exception is re-raised when attempts run out.
+\end{itemize}}
+\discussion{Why add jitter at all? Describe what happens when a thousand
+clients retry on the same fixed schedule after an outage.}
+\end{project}
+
+\begin{project}{Advanced}{Reproducible Project Template}
+\objective{A template repository that any later lab can start from and
+that passes its tests on a fresh clone.}
+\stack{Python 3.11+, \texttt{venv}, \texttt{pyproject.toml},
+\texttt{pytest}, Git, a PowerShell script and a bash script.}
+\acceptance{\begin{itemize}[nosep]
+  \item \texttt{src/} layout with one package and one test folder.
+  \item Pinned dependencies and the minimum Python version declared in
+        \texttt{pyproject.toml}.
+  \item \texttt{setup.ps1} and \texttt{setup.sh} create the environment,
+        install the project and run the tests.
+  \item Verified by cloning into a new folder and running the setup
+        script; the README records the exact commands and their output.
+\end{itemize}}
+\discussion{Defend the \texttt{src/} layout versus putting modules at the
+repository root. What class of import bug does it prevent?}
+\end{project}
+
+\begin{project}{Advanced}{Append-Only Event Log (File-Based Memory)}
+\objective{Persist an agent's observations as JSON Lines and rebuild
+state by replaying the log.}
+\stack{Python 3.11+, \texttt{json}, \texttt{pathlib},
+\texttt{dataclasses}, \texttt{pytest}.}
+\acceptance{\begin{itemize}[nosep]
+  \item Each event is one JSON object per line with a timestamp, a type
+        and a payload.
+  \item Appending never rewrites earlier lines.
+  \item Replay skips and counts corrupted lines (for example, a truncated
+        last line after a crash) instead of failing.
+  \item Tests cover an empty log, a normal log and a log with a
+        truncated last line.
+\end{itemize}}
+\discussion{Compare an append-only log with overwriting one JSON state
+file. Which is easier to debug and audit, and what does it cost?}
+\end{project}
+
+\begin{project}{Advanced}{Data-Structure and Algorithm Mini-Benchmark}
+\objective{Measure and explain performance differences that matter in
+agent code.}
+\stack{Python 3.11+, \texttt{timeit}, \texttt{functools.cache},
+\texttt{pytest}.}
+\acceptance{\begin{itemize}[nosep]
+  \item Compares membership tests in a \texttt{list}, \texttt{set} and
+        \texttt{dict} at three sizes (for example $10^3$, $10^5$,
+        $10^6$).
+  \item Compares naive recursive and memoised Fibonacci for several
+        values of $n$.
+  \item Results table in \texttt{RESULTS.md}, with machine and Python
+        version recorded.
+  \item Tests confirm all implementations return identical results.
+\end{itemize}}
+\discussion{Present the results to the team as a recommendation. Which
+numbers would you trust, which would you rerun, and why do benchmarks need
+the machine and version recorded?}
+\end{project}
+
+% =====================================================================
+\section{Bibliography and Resources (Week 1)}
+Week 1 relies mainly on official documentation that is updated with each
+release; the access date applies. Items marked \verify\ must be checked
+before final compilation.
+
+\begin{weekbib}
+  \item Python Software Foundation. \emph{The Python Tutorial} (Python 3
+        documentation, current release). Official documentation.
+        \url{https://docs.python.org/3/tutorial/}. Accessed December 2026.
+  \item Python Software Foundation. \emph{venv --- Creation of virtual
+        environments}. Official documentation.
+        \url{https://docs.python.org/3/library/venv.html}. Accessed
+        December 2026.
+  \item Python Software Foundation. \emph{What's New In Python 3.14}
+        (Python 3.14, released October 2025). Official documentation.
+        \url{https://docs.python.org/3/whatsnew/3.14.html}.
+  \item Chacon, S.\ and Straub, B. \emph{Pro Git}, 2nd edition, online
+        edition maintained by the Git project. Chapters 1--3.
+        \url{https://git-scm.com/book/en/v2}. Accessed December 2026.
+  \item Git project. \emph{Git Reference Documentation}.
+        \url{https://git-scm.com/docs}. Accessed December 2026.
+  \item pytest developers. \emph{Get Started} (pytest documentation,
+        stable). \url{https://docs.pytest.org/en/stable/getting-started.html}.
+        Accessed December 2026.
+  \item van Rossum, G., Warsaw, B.\ and Coghlan, A. \emph{PEP 8 --- Style
+        Guide for Python Code}. \url{https://peps.python.org/pep-0008/}.
+  \item \emph{PEP 668 --- Marking Python base environments as
+        ``externally managed''}. \url{https://peps.python.org/pep-0668/}.
+  \item Astral. \emph{uv documentation} (optional, for the deferred
+        decision in ADR-000). \url{https://docs.astral.sh/uv/}. Accessed
+        December 2026.
+  \item Yu, A. \emph{100 Days of Code: The Complete Python Pro Bootcamp}.
+        Udemy online course (Days 1--10 cover this week). \verify
+  \item Real Python. \emph{Python Virtual Environments: A Primer}.
+        Engineering tutorial. \verify
+  \item Wang, L.\ et al. \emph{A Survey on Large Language Model based
+        Autonomous Agents}. arXiv:2308.11432 (first released 2023;
+        orientation reading for the agent loop, not a Week 1
+        prerequisite). \url{https://arxiv.org/abs/2308.11432}.
+  \item Anthropic. \emph{Building Effective Agents}. Engineering blog
+        (published December 2024; orientation reading for Saturday).
+        \verify
+\end{weekbib}

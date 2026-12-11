@@ -1,7 +1,12 @@
 % =====================================================================
 % Autonomous AI Agent Engineer Roadmap -- Master File
 % Compiler: pdfLaTeX (Overleaf: Menu > Compiler > pdfLaTeX)
-% Weekly files: months/monthN/weekW.tex (picked up automatically)
+% Bibliography: biblatex + biber (Overleaf runs biber automatically)
+% Layout:
+%   phases/month-MM.tex          month container (lists its weeks)
+%   phases/month-MM/week-WW.tex  one week = one \chapter (picked up if present)
+%   miscs/*.tex                  semi-capstones, final capstone, glossary
+%   bib/references.bib           canonical papers and official specs
 % =====================================================================
 \documentclass[11pt,a4paper,oneside,openany]{report}
 
@@ -10,9 +15,11 @@
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
 \usepackage{microtype}
+\DisableLigatures[-]{family=tt*} % keep "--flag" as two hyphens in \texttt
 \usepackage[margin=2.2cm,headheight=14pt]{geometry}
 \usepackage{fancyhdr}
 \usepackage{parskip}
+\setlength{\emergencystretch}{3em} % lets lines with long \texttt words wrap
 
 % ---------- Colors, tables, lists ----------
 \usepackage[table,dvipsnames]{xcolor}
@@ -24,6 +31,11 @@
 \usepackage[most]{tcolorbox}
 \usepackage{listings}
 
+% ---------- Bibliography ----------
+\usepackage{csquotes}
+\usepackage[backend=biber,style=numeric,sorting=nyt,maxbibnames=4]{biblatex}
+\addbibresource{bib/references.bib}
+
 % ---------- Links (hyperref loaded last) ----------
 \usepackage{xurl}
 \usepackage[hidelinks]{hyperref}
@@ -34,6 +46,8 @@
 \fancyhf{}
 \fancyhead[L]{\small Autonomous AI Agent Engineer Roadmap}
 \fancyhead[R]{\small\nouppercase{\leftmark}}
+% Header shows the chapter's short title only (no "Chapter N." prefix)
+\renewcommand{\chaptermark}[1]{\markboth{#1}{}}
 \fancyfoot[C]{\thepage}
 
 % ---------- Code style (keep listings ASCII-only under pdfLaTeX) ----------
@@ -66,11 +80,11 @@
 
 % Quizzes, answer keys, questionnaires
 \newlist{quiz}{enumerate}{1}
-\setlist[quiz]{label=\textbf{Q\arabic*.},leftmargin=*,resume=quizseries}
+\setlist[quiz]{label=\textbf{Q\arabic*.},leftmargin=*,resume}
 \newlist{answerkey}{enumerate}{1}
-\setlist[answerkey]{label=\textbf{A\arabic*.},leftmargin=*,resume=answerseries}
+\setlist[answerkey]{label=\textbf{A\arabic*.},leftmargin=*,resume}
 \newlist{defense}{enumerate}{1}
-\setlist[defense]{label=\textbf{D\arabic*.},leftmargin=*,resume=defenseseries}
+\setlist[defense]{label=\textbf{D\arabic*.},leftmargin=*,resume}
 
 % \begin{project}{Level}{Title} \objective{} \stack{} \acceptance{} \discussion{}
 \newcounter{project}[chapter]
@@ -92,15 +106,21 @@
 \setlist[weekbib]{label={[\arabic*]},leftmargin=*}
 \newcommand{\verify}{\textcolor{red}{\textbf{[VERIFY URL/EXACT TITLE]}}}
 
-% Include a week only if its file exists; otherwise show a placeholder line
+% Include a week only if its file exists; otherwise show a placeholder line.
+% Usage (two-digit numbers): \weekfile{01}{03} -> phases/month-01/week-03.tex
 \newcommand{\weekfile}[2]{%
-  \IfFileExists{months/month#1/week#2.tex}%
-    {\input{months/month#1/week#2.tex}}%
+  \IfFileExists{phases/month-#1/week-#2.tex}%
+    {\input{phases/month-#1/week-#2.tex}}%
     {\par\textit{Week #2: not yet generated.}\par}}
+
+% Restart Q/A/D numbering at the start of each week's quiz block
+\newcommand{\resetweeknumbering}{%
+  \restartlist{quiz}\restartlist{answerkey}\restartlist{defense}}
 
 % =====================================================================
 \begin{document}
 
+\hypersetup{pageanchor=false}
 \begin{titlepage}
   \centering
   \vspace*{4cm}
@@ -113,6 +133,7 @@
   \vfill
   {\large \today\par}
 \end{titlepage}
+\hypersetup{pageanchor=true}
 
 \tableofcontents
 
@@ -141,9 +162,11 @@ comparative study only), Microsoft Agent Framework (survey).\\
 \textbf{Data and observability:} PostgreSQL + pgvector, Redis, OpenTelemetry.
 
 \begin{tcolorbox}[colback=red!3,colframe=BrickRed,title=Note on AutoGen]
-The \href{https://github.com/microsoft/autogen}{microsoft/autogen repository}
-is marked as archived and directs new users to Microsoft Agent Framework.
-It is studied here for its multi-agent patterns, not for new production work.
+Microsoft has positioned Microsoft Agent Framework as the successor to AutoGen,
+which is in maintenance mode (see the
+\href{https://github.com/microsoft/autogen}{microsoft/autogen repository} for
+its current status \verify). AutoGen is studied here for its multi-agent
+patterns, not for new production work.
 \end{tcolorbox}
 
 % ---------- Month tables ----------
@@ -168,7 +191,7 @@ It is studied here for its multi-agent patterns, not for new production work.
 
 \monthtable{Month 2: Memory, RAG and Context Engineering}{
 5 & Data foundations & SQL, PostgreSQL, Docker Compose, embeddings, pgvector\\
-6 & Retrieval pipelines & Ingestion, chunking, hybrid search, reranking, retrieval metrics\\
+6 & Retrieval pipelines & RAG~\cite{lewis2020rag}, ingestion, chunking, hybrid search, reranking, retrieval metrics\\
 7 & Memory and state & Short- and long-term memory, Redis, Postgres, state schemas\\
 8 & Context engineering & Context budgets, compaction, agentic RAG, graph retrieval\\
 }
@@ -191,9 +214,9 @@ It is studied here for its multi-agent patterns, not for new production work.
 \textbf{Exit criterion:} an agent service with traces, eval gates and a threat model.
 
 \monthtable{Month 5: Advanced Autonomy and Protocols}{
-17 & Planning and reasoning & ReAct, Reflexion, Tree of Thoughts, MCTS\\
-18 & Self-correction and code execution & Verifiers, repair loops, Docker sandboxing\\
-19 & Model Context Protocol & MCP servers and clients, transports, authorization\\
+17 & Planning and reasoning & ReAct~\cite{yao2023react}, Reflexion~\cite{shinn2023reflexion}, Tree of Thoughts~\cite{yao2023tot}, MCTS/LATS~\cite{zhou2024lats}\\
+18 & Self-correction and code execution & Self-Refine~\cite{madaan2023selfrefine}, verifiers, repair loops, Docker sandboxing\\
+19 & Model Context Protocol & MCP specification~\cite{mcpspec}: servers and clients, transports, authorization\\
 20 & Computer and browser use & GUI/web agents, action safety, recovery, evaluation\\
 }
 \textbf{Exit criterion:} a sandboxed, self-correcting agent exposed through MCP.
@@ -224,28 +247,34 @@ It is studied here for its multi-agent patterns, not for new production work.
 \end{itemize}
 
 % =====================================================================
-\part{Month 1: Foundations}
-\chapter{Month 1 Weekly Plans}
-\weekfile{1}{1} \weekfile{1}{2} \weekfile{1}{3} \weekfile{1}{4}
+\part{Month 1: Foundations (Novice to Agentic Builder)}
+\input{phases/month-01}
 
 \part{Month 2: Memory, RAG and Context Engineering}
-\chapter{Month 2 Weekly Plans}
-\weekfile{2}{5} \weekfile{2}{6} \weekfile{2}{7} \weekfile{2}{8}
+\input{phases/month-02}
 
 \part{Month 3: Multi-Agent Systems and Orchestration}
-\chapter{Month 3 Weekly Plans}
-\weekfile{3}{9} \weekfile{3}{10} \weekfile{3}{11} \weekfile{3}{12}
+\input{phases/month-03}
 
 \part{Month 4: Production Engineering and Reliability}
-\chapter{Month 4 Weekly Plans}
-\weekfile{4}{13} \weekfile{4}{14} \weekfile{4}{15} \weekfile{4}{16}
+\input{phases/month-04}
 
 \part{Month 5: Advanced Autonomy and Protocols}
-\chapter{Month 5 Weekly Plans}
-\weekfile{5}{17} \weekfile{5}{18} \weekfile{5}{19} \weekfile{5}{20}
+\input{phases/month-05}
 
 \part{Month 6: Enterprise Architecture and Mastery}
-\chapter{Month 6 Weekly Plans}
-\weekfile{6}{21} \weekfile{6}{22} \weekfile{6}{23} \weekfile{6}{24}
+\input{phases/month-06}
+
+% =====================================================================
+% Milestones and reference material (each file adds its own \chapter;
+% empty files produce no output)
+\part{Milestones and Reference}
+\input{miscs/small-capstone-projects}
+\input{miscs/capstone-projects}
+\input{miscs/quizzes}
+\input{miscs/questionnaires}
+\input{miscs/glossary}
+
+\printbibliography[heading=bibintoc,title={Master Bibliography}]
 
 \end{document}
