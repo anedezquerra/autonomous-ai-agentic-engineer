@@ -1,0 +1,949 @@
+% =====================================================================
+% Lesson 1.6 (Saturday) -- Integration Studio: a Tested Deterministic
+% Tool Loop. All outputs were produced by running the code shown with
+% CPython 3.13.10, pytest 9.2.0 and mypy 1.19.1 on Windows 11, inside the
+% lab's virtual environment; long scratch paths are replaced with
+% C:\labs\week1-lab.
+% =====================================================================
+\section{Lesson 1.6 (Saturday): Integration Studio, a Tested Tool Loop}
+\label{sec:lesson-1-6}
+
+\begin{lessonoutcomes}
+After this lesson you can:
+\begin{enumerate}[label=\arabic*.,nosep]
+  \item Describe an agent loop as a \emph{policy} that chooses actions and
+        an \emph{executor} that runs them, and explain why separating the two
+        makes agents testable.
+  \item List the ways a tool loop fails (runaway loops, repeated actions,
+        unknown tools, bad arguments, tool errors, bugs) and give each a
+        deliberate response.
+  \item Model actions, steps and results with frozen dataclasses and stop
+        reasons with an \texttt{Enum}.
+  \item Build and test a deterministic tool loop with a registry, argument
+        validation, a step budget, repetition detection and explicit stop
+        reasons.
+  \item Record an architecture decision in the standard ADR format and
+        present a working system in a three-minute demo.
+\end{enumerate}
+\end{lessonoutcomes}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}l c X@{}}
+\toprule
+\textbf{Part} & \textbf{Time} & \textbf{Content}\\
+\midrule
+A. Concepts & 45 min & Sections \ref{ssec:l16-loop}--\ref{ssec:l16-records}\\
+B. Guided lab & 135 min & Section \ref{ssec:l16-lab}: \texttt{week1.agent\_loop} and its tests\\
+C. Studio & 60 min & Section \ref{ssec:l16-studio}: ADR-000, three-minute demo, week retrospective\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{whyagents}
+Today you build the skeleton that every agent in this course will share.
+In Week~4 the decisions will come from a language model; the loop around
+it, which validates each requested tool call, executes it, records what
+happened and decides when to stop, is the part you will own as an engineer,
+and it is where production agents succeed or fail. Building it first with
+a \emph{deterministic} policy means every behaviour can be tested exactly,
+before any model's randomness is involved.
+\end{whyagents}
+
+% ---------------------------------------------------------------------
+\subsection{Anatomy of an Agent Loop}
+\label{ssec:l16-loop}
+
+ReAct~\cite{yao2023react}, the pattern behind most of today's agents,
+interleaves \emph{reasoning} about what to do next with \emph{acting}
+through tools and reading the results. Stripped to its structure, it is a
+loop.
+
+\begin{definition}{Agent loop}
+An \textbf{agent loop} repeats three steps until a stop condition holds:
+a \textbf{policy} examines the history of the run and chooses an
+\textbf{action} (call a tool with arguments, or finish with an answer); an
+\textbf{executor} carries out a tool call and produces an
+\textbf{observation}; and the action and observation are appended to the
+\textbf{history} that the policy sees next time. The run ends with a
+\textbf{stop reason}: the policy finished, or a limit intervened.
+\end{definition}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\small,node distance=9mm and 12mm]
+  \node[node,fill=blue!8] (policy) {\textbf{Policy}\\\footnotesize chooses the next action\\\footnotesize (Week 1: code; Week 4: an LLM)};
+  \node[node,right=22mm of policy] (guard) {\textbf{Guards}\\\footnotesize budget left?\\\footnotesize same call before?};
+  \node[node,below=of guard,fill=green!8] (exec) {\textbf{Executor}\\\footnotesize registry lookup,\\\footnotesize argument check, call};
+  \node[node,below=of policy,fill=yellow!10] (hist) {\textbf{History}\\\footnotesize steps: call, observation, ok};
+  \node[node,fill=gray!8,left=12mm of policy] (stop) {\textbf{Stop}\\\footnotesize reason + answer};
+  \draw[flow] (policy) -- node[lbl,above]{\texttt{ToolCall}} (guard);
+  \draw[flow] (guard) -- node[lbl,right]{allowed} (exec);
+  \draw[flow] (exec) -- node[lbl,below]{observation} (hist);
+  \draw[flow] (hist) -- node[lbl,left]{copy} (policy);
+  \draw[flow] (policy) -- node[lbl,above]{\texttt{Finish}} (stop);
+  \draw[flow,rounded corners] (guard.north) -- ++(0,6mm) -| node[lbl,above,pos=0.25]{limit reached} (stop.north);
+\end{tikzpicture}
+\caption{The tool loop built in today's lab. Only the policy will change
+when a language model arrives; guards, executor and history are the
+engineering that makes the agent safe and observable.}
+\label{fig:l16-loop}
+\end{figure}
+
+The central design decision is the split in Figure~\ref{fig:l16-loop}:
+the \emph{policy} decides, the \emph{loop} enforces. A policy, whether
+written by you or produced by a model, is never trusted to stop itself,
+to call only real tools or to pass valid arguments. Those guarantees live in
+code you control and can test. Practitioner guidance makes the same
+point: agents are language models using tools in a loop, and they need
+explicit stopping conditions such as a maximum number of
+iterations~\cite{anthropic2024effective}.
+
+\subsection{How Tool Loops Fail}
+\label{ssec:l16-failures}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{3.3cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Failure} & \textbf{Example} & \textbf{Response in today's loop}\\
+\midrule
+Runaway loop & the policy never decides it is done & step budget; stop with \texttt{budget\_exhausted}\\
+Repetition & the same call again and again, expecting a new result & remember calls; stop with \texttt{repeated\_action}\\
+Unknown tool & the model invents \texttt{web\_search} & observation listing the real tools; the run continues\\
+Bad arguments & a missing or extra parameter & check the arguments against the signature \emph{before} calling\\
+Tool argument error & division by zero, invalid duration & the tool's \texttt{ToolArgumentError} becomes an observation\\
+Bug in a tool & \texttt{IndexError} inside the tool & propagate: fail loudly, do not show it to the model as if it were normal\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Notice the asymmetry. Mistakes \emph{by the policy} become observations,
+because the policy, especially a language model, can read the message and
+correct itself: this is how agents recover. Mistakes \emph{in your code}
+must not be fed back as if they were information about the world; they
+are bugs, and Lesson~1.5's rule applies: let them propagate.
+
+\begin{practice}{``Finished'' is not ``succeeded''}
+A stop reason says why the loop ended, not whether the user got what they
+wanted. A policy that finishes with ``cannot answer: invalid duration''
+has stopped correctly and honestly, but it has not succeeded. Report both
+facts separately: the stop reason for operations (dashboards, alerts) and
+the answer for the user. In Week~14 you will measure \emph{task success}
+with evaluations, which is a different question again.
+\end{practice}
+
+\subsection{Records and Enumerations}
+\label{ssec:l16-records}
+
+The loop passes structured values around: a tool call, a step, a result.
+Dicts would work, but a misspelt key would fail only at run time, in the
+middle of a run. Python's \texttt{dataclasses} create small record classes
+from annotated fields, and \texttt{enum} gives names to a fixed set of
+values; Week~2 covers both in depth~\cite{pydocs_dataclasses}.
+\begin{lstlisting}
+from dataclasses import FrozenInstanceError, dataclass
+from enum import Enum
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    tool: str
+    args: dict[str, object]
+
+
+class StopReason(Enum):
+    FINISHED = "finished"
+    BUDGET_EXHAUSTED = "budget_exhausted"
+
+
+call = ToolCall("parse_duration", {"text": "45m"})
+print(call)
+print(call == ToolCall("parse_duration", {"text": "45m"}))
+try:
+    call.tool = "calculate"
+except FrozenInstanceError as exc:
+    print("FrozenInstanceError:", exc)
+
+match call:
+    case ToolCall(tool="parse_duration", args={"text": str(text)}):
+        print("would parse", text)
+
+reason = StopReason("budget_exhausted")
+print(reason, reason.value, reason is StopReason.BUDGET_EXHAUSTED)
+\end{lstlisting}
+\begin{terminal}
+ToolCall(tool='parse_duration', args={'text': '45m'})
+True
+FrozenInstanceError: cannot assign to field 'tool'
+would parse 45m
+StopReason.BUDGET_EXHAUSTED budget_exhausted True
+\end{terminal}
+The decorator wrote \texttt{\_\_init\_\_}, a readable \texttt{\_\_repr\_\_}
+and a value-based \texttt{\_\_eq\_\_} for you; \texttt{frozen=True} forbids
+rebinding fields, so a recorded step cannot be edited later. Dataclasses
+work with \texttt{match} through \emph{class patterns}
+(\texttt{ToolCall(tool=..., args=...)}), which is how the loop will tell a
+tool call from a finish. An \texttt{Enum} member is a singleton compared
+with \texttt{is}, and its \texttt{value} is the stable string you write to
+logs.
+
+\begin{pitfall}{Frozen is shallow}
+\texttt{frozen=True} stops \texttt{call.args = ...} but not
+\texttt{call.args["text"] = "2h"}: the dict inside is still mutable, which
+is Lesson~1.3's shallow-copy lesson again. Running exactly that line
+changed the printed call to \texttt{args=\{'text': '2h'\}}, and
+\texttt{hash(call)} raised \texttt{TypeError: unhashable type: 'dict'}.
+That is why the loop builds its own hashable key for repetition detection
+instead of putting \texttt{ToolCall} objects in a set, and why it gives the
+policy a \emph{copy} of the history.
+\end{pitfall}
+
+% ---------------------------------------------------------------------
+\subsection{Guided Lab 1.6: A Deterministic Tool Loop}
+\label{ssec:l16-lab}
+\startlab
+
+\textbf{Goal.} Add \texttt{week1/agent\_loop.py}, which runs a policy
+against the tools from Lesson~1.5, and \texttt{tests/test\_agent\_loop.py},
+which proves every row of the failure table. At the end, the week's
+project has 46 passing tests, a clean type check, and a tagged release.
+
+\labstep{Branch, and design the interfaces first}
+\begin{shellcode}[PowerShell or bash, environment active, in C:\textbackslash labs\textbackslash week1-lab]
+git switch -c feature/agent-loop
+\end{shellcode}
+Before writing logic, write the types the pieces exchange. They are the
+architecture: once they are right, each function has an obvious job.
+Create \texttt{week1/agent\_loop.py} with the module docstring and the data
+types:
+\begin{lstlisting}
+"""week1.agent_loop: a deterministic, tested tool-calling loop.
+
+A policy looks at the steps taken so far and chooses the next action:
+call a tool, or finish with an answer. The loop executes tool calls
+through a registry, turns tool errors into observations, and always stops
+for a stated reason. In Week 4 a language model becomes the policy;
+everything else stays.
+
+Usage:
+    python -m week1.agent_loop [DURATION ...]     (default: 1h30m 45m)
+
+Exit codes:
+    0  the policy finished with an answer
+    1  the run stopped for any other reason
+"""
+
+import inspect
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import Enum
+
+from week1 import tools
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    tool: str
+    args: dict[str, object]
+
+
+@dataclass(frozen=True)
+class Finish:
+    answer: str
+
+
+Action = ToolCall | Finish
+
+
+@dataclass(frozen=True)
+class Step:
+    number: int
+    call: ToolCall
+    observation: str
+    ok: bool
+
+
+class StopReason(Enum):
+    FINISHED = "finished"
+    BUDGET_EXHAUSTED = "budget_exhausted"
+    REPEATED_ACTION = "repeated_action"
+
+
+@dataclass(frozen=True)
+class RunResult:
+    stop_reason: StopReason
+    answer: str | None
+    steps: list[Step]
+
+
+Policy = Callable[[list[Step]], Action]
+\end{lstlisting}
+Two lines deserve attention. \texttt{Action = ToolCall | Finish} is a
+\emph{type alias} for a union: an action is exactly one of two things, and
+mypy will check that code handles both. \texttt{Policy} says that a policy
+is \emph{any} function from a list of steps to an action, so a scripted
+plan, a rule-based function and, in Week~4, an LLM call can all be
+plugged into the same loop.
+
+\labstep{Build the tool registry}
+\begin{lstlisting}
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    func: Callable[..., object]
+    description: str
+
+
+class ToolRegistry:
+    """Maps tool names to functions and their descriptions."""
+
+    def __init__(self) -> None:
+        self._specs: dict[str, ToolSpec] = {}
+
+    def register(self, func: Callable[..., object]) -> Callable[..., object]:
+        """Decorator-style registration; the docstring's first line describes the tool."""
+        if func.__name__ in self._specs:
+            raise ValueError(f"tool {func.__name__!r} is already registered")
+        doc = (func.__doc__ or "").strip().splitlines()
+        self._specs[func.__name__] = ToolSpec(func.__name__, func, doc[0] if doc else "")
+        return func
+
+    def get(self, name: str) -> ToolSpec | None:
+        return self._specs.get(name)
+
+    def names(self) -> list[str]:
+        return sorted(self._specs)
+
+    def describe(self) -> list[str]:
+        """One line per tool: name, signature, description. What a model will read."""
+        return [f"{spec.name}{inspect.signature(spec.func)}: {spec.description}"
+                for spec in (self._specs[name] for name in self.names())]
+
+
+def default_registry() -> ToolRegistry:
+    registry = ToolRegistry()
+    for func in (tools.calculate, tools.parse_duration, tools.word_count):
+        registry.register(func)
+    return registry
+\end{lstlisting}
+This is Lesson~1.5's decorator registry, grown up: it is a class (so tests
+can build fresh registries instead of sharing a global), it refuses
+duplicate names, and it keeps a description. The leading underscore in
+\texttt{\_specs} is the Python convention for ``internal: use the
+methods''. Try \texttt{describe()}:
+\begin{shellcode}[PowerShell or bash]
+python -c "from week1.agent_loop import default_registry; print('\n'.join(default_registry().describe()))"
+\end{shellcode}
+\begin{terminal}
+calculate(op: str, a: float, b: float) -> float: Apply a binary arithmetic operation: add, sub, mul or div.
+parse_duration(text: str) -> int: Convert a duration such as '90s', '2m' or '1h30m' to seconds.
+word_count(text: str) -> int: Count whitespace-separated words.
+\end{terminal}
+Every word of that output came from code you wrote this week: the names,
+the type hints and the first lines of the docstrings. It is, almost
+exactly, the information a language model receives about available tools.
+Docstrings and type hints are no longer documentation alone; in an agent
+they are part of the interface.
+
+\labstep{Write the executor}
+\begin{lstlisting}
+def execute(registry: ToolRegistry, call: ToolCall) -> tuple[str, bool]:
+    """Run one tool call. Return (observation, ok). Bugs in tools propagate."""
+    spec = registry.get(call.tool)
+    if spec is None:
+        return f"error: unknown tool {call.tool!r}; available: {registry.names()}", False
+    try:
+        inspect.signature(spec.func).bind(**call.args)
+    except TypeError as exc:
+        return f"error: bad arguments for {call.tool!r}: {exc}", False
+    try:
+        result = spec.func(**call.args)
+    except tools.ToolArgumentError as exc:
+        return f"error: {exc}", False
+    return str(result), True
+\end{lstlisting}
+The executor implements the middle rows of the failure table, in order.
+Before calling the tool, it passes the arguments to \texttt{bind}, a method
+of the function's \emph{signature} object, which checks them against the
+parameter list \emph{without calling the function}. That distinction
+matters: if you simply called the tool and caught \texttt{TypeError}, a
+\texttt{TypeError} caused by a bug \emph{inside} the tool would be
+misreported to the model as ``bad arguments''. Only
+\texttt{ToolArgumentError} is caught around the call; any other exception
+is a bug and propagates. Note what the check does \emph{not} do: it checks
+names, not types, so \texttt{calculate(op="add", a="1", b=2)} still reaches
+the tool. Validating types against the hints is what Pydantic will add in
+Week~3.
+
+\labstep{Write the loop}
+\begin{lstlisting}
+def run_agent(policy: Policy, registry: ToolRegistry, max_steps: int = 5) -> RunResult:
+    """Ask the policy for actions until it finishes or a limit stops the run."""
+    if max_steps < 1:
+        raise ValueError("max_steps must be at least 1")
+    steps: list[Step] = []
+    seen: set[tuple[str, str]] = set()
+    for number in range(1, max_steps + 1):
+        action = policy(list(steps))           # a copy: the policy cannot edit history
+        match action:
+            case Finish(answer=answer):
+                return RunResult(StopReason.FINISHED, answer, steps)
+            case ToolCall(tool=name, args=args):
+                key = (name, repr(sorted(args.items())))
+                if key in seen:
+                    return RunResult(StopReason.REPEATED_ACTION, None, steps)
+                seen.add(key)
+                observation, ok = execute(registry, action)
+                steps.append(Step(number, action, observation, ok))
+    return RunResult(StopReason.BUDGET_EXHAUSTED, None, steps)
+\end{lstlisting}
+Every exit from this function carries a stop reason; there is no path that
+ends silently. The loop is a \texttt{for} over a \texttt{range}, not a
+\texttt{while True}, so termination is guaranteed by construction: the
+budget is not a check someone might forget, it is the loop's shape. The
+repetition key sorts the arguments so that the same call written in a
+different order is still recognised, and uses their \texttt{repr} because
+the arguments dict is not hashable (the pitfall above). And the policy
+receives \texttt{list(steps)}, a copy, so a misbehaving policy cannot erase
+or rewrite the record of what happened: the history is an audit trail.
+
+\labstep{Write two policies}
+A \emph{scripted} policy replays a fixed plan; it is ideal for tests.
+A \emph{reactive} policy reads observations to decide what to do next,
+which is what makes a loop an agent.
+\begin{lstlisting}
+def scripted(plan: list[Action]) -> Policy:
+    """A policy that replays a fixed plan, then finishes."""
+    def policy(steps: list[Step]) -> Action:
+        if len(steps) < len(plan):
+            return plan[len(steps)]
+        return Finish("plan complete")
+    return policy
+
+
+def sum_durations_policy(durations: list[str]) -> Policy:
+    """Convert each duration to seconds, add them up, and answer.
+
+    The policy reacts to observations: it reads earlier results to build the
+    next call, and it gives up with an explanation if a tool reports an error.
+    """
+    if not durations:
+        raise ValueError("at least one duration is required")
+    n = len(durations)
+
+    def policy(steps: list[Step]) -> Action:
+        if steps and not steps[-1].ok:
+            return Finish(f"cannot answer: {steps[-1].observation}")
+        if len(steps) < n:                                   # phase 1: convert
+            return ToolCall("parse_duration", {"text": durations[len(steps)]})
+        seconds = [int(step.observation) for step in steps[:n]]
+        additions = steps[n:]                                # phase 2: add up
+        total = int(float(additions[-1].observation)) if additions else seconds[0]
+        included = 1 + len(additions)                        # durations in total
+        if included < n:
+            return ToolCall("calculate", {"op": "add", "a": total, "b": seconds[included]})
+        return Finish(f"{' + '.join(durations)} = {total} seconds")
+
+    return policy
+\end{lstlisting}
+Both are closures (Lesson~1.5): the factory captures the plan or the
+durations, and returns a function with exactly the \texttt{Policy}
+signature. The policy is \emph{stateless}: it recomputes everything from the
+history each time, so the history alone explains every decision, which is
+also how a language model works, since it sees only the conversation so far.
+
+\labstep{Add the command line and run the scenarios}
+\label{step:l16-run}
+\begin{lstlisting}
+def format_trace(result: RunResult) -> list[str]:
+    lines = []
+    for step in result.steps:
+        marker = "ok " if step.ok else "ERR"
+        lines.append(f"step {step.number} {marker} {step.call.tool}({step.call.args}) "
+                     f"-> {step.observation}")
+    lines.append(f"stop: {result.stop_reason.value}")
+    if result.answer is not None:
+        lines.append(f"answer: {result.answer}")
+    return lines
+
+
+def main(argv: list[str]) -> int:
+    durations = argv or ["1h30m", "45m"]
+    registry = default_registry()
+    result = run_agent(sum_durations_policy(durations), registry, max_steps=6)
+    for line in format_trace(result):
+        print(line)
+    return 0 if result.stop_reason is StopReason.FINISHED else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+\end{lstlisting}
+Run four scenarios and check the exit code after each
+(\texttt{\$LASTEXITCODE} in PowerShell, \texttt{\$?} in bash):
+\begin{shellcode}[PowerShell or bash]
+python -m week1.agent_loop
+python -m week1.agent_loop 1h30m ten-minutes
+python -m week1.agent_loop 1m 1m
+python -m week1.agent_loop 1m 2m 3m 4m 5m
+\end{shellcode}
+\begin{terminal}[1. the default task: exit code 0]
+step 1 ok  parse_duration({'text': '1h30m'}) -> 5400
+step 2 ok  parse_duration({'text': '45m'}) -> 2700
+step 3 ok  calculate({'op': 'add', 'a': 5400, 'b': 2700}) -> 8100
+stop: finished
+answer: 1h30m + 45m = 8100 seconds
+\end{terminal}
+\begin{terminal}[2. a tool error: exit code 0]
+step 1 ok  parse_duration({'text': '1h30m'}) -> 5400
+step 2 ERR parse_duration({'text': 'ten-minutes'}) -> error: invalid duration 'ten-minutes'
+stop: finished
+answer: cannot answer: error: invalid duration 'ten-minutes'
+\end{terminal}
+\begin{terminal}[3. the same call twice: exit code 1]
+step 1 ok  parse_duration({'text': '1m'}) -> 60
+stop: repeated_action
+\end{terminal}
+\begin{terminal}[4. more work than the budget allows: exit code 1]
+step 1 ok  parse_duration({'text': '1m'}) -> 60
+step 2 ok  parse_duration({'text': '2m'}) -> 120
+step 3 ok  parse_duration({'text': '3m'}) -> 180
+step 4 ok  parse_duration({'text': '4m'}) -> 240
+step 5 ok  parse_duration({'text': '5m'}) -> 300
+step 6 ok  calculate({'op': 'add', 'a': 60, 'b': 120}) -> 180
+stop: budget_exhausted
+\end{terminal}
+
+Study each trace; they are the lesson of the day.
+\begin{enumerate}
+  \item The \textbf{happy path} shows the policy reacting: the
+        \texttt{calculate} call in step~3 was built from the observations
+        of steps~1 and~2.
+  \item The \textbf{tool error} became an observation, and the policy
+        produced an honest answer. The exit code is 0 because the run
+        \emph{finished}; whether that counts as success is the
+        ``finished is not succeeded'' question.
+  \item The \textbf{repetition guard} fired on a perfectly reasonable task,
+        ``add 1m and 1m''. Is that a bug? The policy asked a question it had
+        already asked; a better policy would reuse the earlier observation.
+        But a guard that stops sensible work is a \emph{false positive}, and
+        you will meet this trade-off repeatedly: every guard that protects
+        against a runaway agent also blocks some legitimate behaviour. Your
+        ADR will have to take a position on it.
+  \item The \textbf{budget} stopped a correct policy that simply needed nine
+        steps. Choosing \texttt{max\_steps} is a design decision that
+        depends on the tasks you expect, not a constant to set and forget.
+\end{enumerate}
+
+\labstep{Test every row of the failure table}
+\label{step:l16-tests}
+Create \texttt{tests/test\_agent\_loop.py}:
+\begin{lstlisting}
+import pytest
+
+from week1 import tools
+from week1.agent_loop import (
+    Finish,
+    StopReason,
+    ToolCall,
+    ToolRegistry,
+    default_registry,
+    execute,
+    main,
+    run_agent,
+    scripted,
+    sum_durations_policy,
+)
+
+
+@pytest.fixture
+def registry():
+    return default_registry()
+
+
+def test_a_scripted_plan_runs_in_order_and_finishes(registry):
+    plan = [ToolCall("word_count", {"text": "plan act observe"}),
+            ToolCall("calculate", {"op": "mul", "a": 3, "b": 2}),
+            Finish("done")]
+    result = run_agent(scripted(plan), registry)
+    assert result.stop_reason is StopReason.FINISHED
+    assert result.answer == "done"
+    assert [step.observation for step in result.steps] == ["3", "6"]
+
+
+def test_unknown_tool_becomes_an_observation_and_the_run_continues(registry):
+    plan = [ToolCall("web_search", {"query": "x"}), Finish("gave up")]
+    result = run_agent(scripted(plan), registry)
+    assert result.stop_reason is StopReason.FINISHED
+    step = result.steps[0]
+    assert not step.ok
+    assert "unknown tool 'web_search'" in step.observation
+    assert "calculate" in step.observation          # the error lists valid tools
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [({"op": "add", "a": 1}, "missing a required argument: 'b'"),
+     ({"op": "add", "a": 1, "b": 2, "c": 3}, "got an unexpected keyword argument 'c'")],
+)
+def test_bad_arguments_are_reported_without_calling_the_tool(registry, args, expected):
+    observation, ok = execute(registry, ToolCall("calculate", args))
+    assert not ok
+    assert expected in observation
+
+
+def test_tool_argument_errors_become_observations(registry):
+    observation, ok = execute(registry, ToolCall("calculate", {"op": "div", "a": 1, "b": 0}))
+    assert (observation, ok) == ("error: division by zero", False)
+
+
+def test_bugs_in_tools_propagate():
+    registry = ToolRegistry()
+
+    @registry.register
+    def broken() -> str:
+        """A tool with a bug: it indexes an empty list."""
+        results: list[str] = []
+        return results[0]
+
+    with pytest.raises(IndexError):
+        execute(registry, ToolCall("broken", {}))
+
+
+def test_the_budget_stops_a_policy_that_never_finishes(registry):
+    def forever(steps):
+        return ToolCall("word_count", {"text": "x " * (len(steps) + 1)})
+
+    result = run_agent(forever, registry, max_steps=4)
+    assert result.stop_reason is StopReason.BUDGET_EXHAUSTED
+    assert result.answer is None
+    assert len(result.steps) == 4
+
+
+def test_an_identical_call_stops_the_run(registry):
+    call = ToolCall("parse_duration", {"text": "1m"})
+    result = run_agent(scripted([call, call, Finish("unreachable")]), registry)
+    assert result.stop_reason is StopReason.REPEATED_ACTION
+    assert len(result.steps) == 1
+
+
+def test_the_policy_receives_a_copy_of_the_history(registry):
+    def vandal(steps):
+        steps.clear()                       # tries to erase history
+        return ToolCall("word_count", {"text": "x " * 3}) if not steps else Finish("x")
+
+    result = run_agent(vandal, registry, max_steps=2)
+    assert len(result.steps) == 1
+
+
+def test_max_steps_must_be_positive(registry):
+    with pytest.raises(ValueError, match="at least 1"):
+        run_agent(scripted([]), registry, max_steps=0)
+
+
+def test_registering_a_name_twice_is_refused():
+    registry = ToolRegistry()
+    registry.register(tools.word_count)
+    with pytest.raises(ValueError, match="already registered"):
+        registry.register(tools.word_count)
+
+
+@pytest.mark.parametrize(
+    ("durations", "answer"),
+    [(["1h"], "1h = 3600 seconds"),
+     (["1h30m", "45m"], "1h30m + 45m = 8100 seconds"),
+     (["2m", "90s", "1h"], "2m + 90s + 1h = 3810 seconds")],
+)
+def test_sum_durations_policy(registry, durations, answer):
+    result = run_agent(sum_durations_policy(durations), registry, max_steps=6)
+    assert result.stop_reason is StopReason.FINISHED
+    assert result.answer == answer
+
+
+def test_sum_durations_policy_explains_a_tool_error(registry):
+    result = run_agent(sum_durations_policy(["1h", "soon"]), registry)
+    assert result.answer == "cannot answer: error: invalid duration 'soon'"
+
+
+def test_main_exit_codes(capsys):
+    assert main(["1h30m", "45m"]) == 0
+    assert "answer: 1h30m + 45m = 8100 seconds" in capsys.readouterr().out
+    assert main(["1m", "1m"]) == 1
+    assert "stop: repeated_action" in capsys.readouterr().out
+\end{lstlisting}
+Three techniques are new. \texttt{@pytest.fixture} defines your \emph{own}
+fixture: every test that names \texttt{registry} gets a fresh one.
+\emph{Test doubles}: \texttt{forever}, \texttt{vandal} and \texttt{broken}
+are tiny fake policies and tools, written inside the test, that misbehave
+in exactly one controlled way. And \texttt{test\_the\_policy\_receives\_a\_copy}
+checks a \emph{property} (``history cannot be erased'') rather than an
+output. Before you trust it, apply Lesson~1.5's rule and watch it fail:
+change \texttt{policy(list(steps))} to \texttt{policy(steps)} and run the
+file. Running exactly that mutation gave
+\texttt{1 failed, 15 passed}, and the failure was this test. Restore the
+copy.
+
+\labstep{Run everything}
+\begin{shellcode}[PowerShell or bash]
+python -m pytest -q
+python -m mypy week1 tests
+\end{shellcode}
+\begin{terminal}
+..............................................                           [100%]
+46 passed in 0.44s
+Success: no issues found in 9 source files
+\end{terminal}
+
+\begin{checkpoint}
+46 tests (30 from Friday, 16 today) and a clean type check, including the
+tests themselves. The suite runs in under a second, so there is no excuse
+not to run it before every commit.
+\end{checkpoint}
+
+\labstep{Merge and tag the week's release}
+\begin{shellcode}[PowerShell or bash]
+git add week1/agent_loop.py tests/test_agent_loop.py
+git commit -m "Add deterministic agent loop with guards and tests"
+git switch main
+git merge feature/agent-loop
+git tag -a v0.1.0 -m "Week 1: tested tools and deterministic agent loop"
+git push --follow-tags
+git log --oneline --graph --decorate -8
+\end{shellcode}
+An \emph{annotated tag} (\texttt{-a}) is an object in Git's database, with
+an author, a date and a message, pointing at a commit (Lesson~1.2). It
+marks a release you can always return to with \texttt{git switch --detach
+v0.1.0}; \texttt{--follow-tags} pushes it with the commits. Version
+numbers follow Semantic Versioning~\cite{semver}: \texttt{0.y.z} announces
+that the interface may still change.
+
+\subsubsection*{Troubleshooting}
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.2cm}
+    >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Symptom} & \textbf{Likely cause} & \textbf{Fix}\\
+\midrule
+\texttt{ImportError: cannot import name 'tools'} & Running from outside the project root, or \texttt{week1/\_\_init\_\_.py} missing & Run from the root; check Lesson~1.5's layout\\
+\texttt{TypeError: unhashable type: 'dict'} & Putting a \texttt{ToolCall} in a set & Use the \texttt{(name, repr(sorted(...)))} key\\
+Every run stops with \texttt{repeated\_action} & The policy ignores the history and asks the same question & Make the policy's next action depend on \texttt{len(steps)} and the observations\\
+A tool's internal \texttt{TypeError} reported as ``bad arguments'' & Catching \texttt{TypeError} around the call & Check arguments with \texttt{signature().bind} \emph{before} calling, as in Step~3\\
+mypy: \texttt{Missing return statement} in \texttt{run\_agent} & The final \texttt{return} after the loop was deleted & Every path must return a \texttt{RunResult}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsubsection*{Stretch Challenges}
+\begin{enumerate}
+  \item \textbf{A smarter guard.} Replace ``stop on the first repeat'' with
+        ``return the earlier observation for a repeated call, and stop only
+        after three repeats''. Update the tests first, watch them fail, then
+        implement. Which scenario from Step~\ref{step:l16-run} changes?
+  \item \textbf{A wall-clock budget.} Add \texttt{max\_seconds} and a stop
+        reason \texttt{TIME\_EXHAUSTED}, measured with
+        \texttt{time.monotonic()}. Test it without sleeping by injecting a
+        fake clock function, another test double.
+  \item \textbf{A JSON trace.} Add \texttt{--json} to print the run as one
+        JSON object (\texttt{json.dumps} with \texttt{stop\_reason.value}
+        and a list of steps). This is the seed of the structured traces you
+        will send to OpenTelemetry in Week~13.
+\end{enumerate}
+
+% ---------------------------------------------------------------------
+\subsection{Architecture and Communication Studio}
+\label{ssec:l16-studio}
+
+\paragraph{Architecture Decision Records.} You have written three ADRs this
+week. The format comes from Michael Nygard~\cite{nygard2011adr}: a short
+document, one per significant decision, kept in the repository next to the
+code, numbered in sequence and never deleted. A decision that is later
+reversed gets a new ADR that \emph{supersedes} the old one, so the history
+of reasoning survives. Each ADR has five parts:
+\begin{description}[leftmargin=!,labelwidth=2.6cm,font=\normalfont\bfseries]
+  \item[Status] Proposed, Accepted, Deprecated, or Superseded by ADR-$n$.
+  \item[Context] The forces at play: requirements, constraints, evidence.
+        Written neutrally, so a reader could disagree with the decision.
+  \item[Decision] What we will do, in active voice: ``We will\ldots''.
+  \item[Alternatives] The serious options rejected, and why.
+  \item[Consequences] What becomes easier and what becomes harder,
+        including the costs you accept.
+\end{description}
+ADRs 001--003 recorded narrow decisions. ADR-000 is reserved for the
+foundation of the course project: the architecture that every later
+decision builds on. It is common, and perfectly legitimate, to write such a
+record once the shape of the system has become clear, as long as its
+context states honestly when and why it was written.
+
+\begin{studio}{ADR-000, the architecture of the tool loop}
+Write \texttt{docs/adr/000-tool-loop-architecture.md} for the system you
+built today. Use the skeleton below and replace every prompt with your own
+content and evidence from your own runs.
+\begin{adr}{ADR-000: Separate policy from executor in the agent loop}
+\textbf{Status:} Accepted, end of Week 1.
+
+\textbf{Context:} \emph{What must the loop guarantee regardless of who
+chooses the actions? Which failures from the failure table did you observe
+today? What changes in Week~4, and what must not?}
+
+\textbf{Decision:} \emph{We will\ldots{} (the policy and executor split; the
+guards; which errors become observations and which propagate; the three
+stop reasons).}
+
+\textbf{Alternatives:} \emph{At least two: for example, letting the policy
+execute tools itself; a \texttt{while True} loop that the policy ends;
+catching every exception and reporting it to the policy.}
+
+\textbf{Consequences:} \emph{Include the false positive from scenario 3 and
+the budget stop from scenario 4 as accepted costs, with the condition under
+which you would revisit them (and which ADR would supersede this one).}
+\end{adr}
+\end{studio}
+
+\begin{studio}{the three-minute demo}
+Present the week's system live, from a fresh terminal, to an audience of
+one developer. Follow this structure and time it:
+\begin{enumerate}[nosep]
+  \item \textbf{0:00--0:20} The problem: an agent that calls tools must
+        never run forever, invent tools, or hide bugs.
+  \item \textbf{0:20--1:20} Live run: the default task, then the tool error.
+        Read one line of each trace aloud and say what it proves.
+  \item \textbf{1:20--2:20} The guards: scenarios 3 and 4, and the honest
+        trade-off of the false positive.
+  \item \textbf{2:20--2:50} Evidence: \texttt{python -m pytest -q} and
+        \texttt{mypy}, live.
+  \item \textbf{2:50--3:00} Next: the policy becomes a language model; the
+        loop stays.
+\end{enumerate}
+Record it. Then assess yourself with the rubric from Lesson~1.1, adding one
+criterion: \emph{did anything in the demo depend on luck?} A demo built on
+a deterministic system should not.
+\end{studio}
+
+\begin{studio}{the week retrospective}
+Write \texttt{docs/retro-week1.md} in five lines: one thing that worked,
+one thing that did not, one surprise, one habit you will keep, and one
+change for next week. Base each line on an event, not a feeling: ``the
+planted bug was caught in 0.18 seconds'' rather than ``testing is good''.
+\end{studio}
+
+% ---------------------------------------------------------------------
+\subsection{Week 1 in Review}
+\label{ssec:l16-review}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}l >{\raggedright\arraybackslash}p{3.6cm} X@{}}
+\toprule
+\textbf{Lesson} & \textbf{Artefact} & \textbf{Idea that the tool loop uses}\\
+\midrule
+1.1 Programs & \texttt{sysprobe} & exit codes as a contract; \texttt{main(argv) -> int} makes programs testable\\
+1.2 Git & repository, branches & every feature on a branch; a tagged release\\
+1.3 Data model & \texttt{FINDINGS.md}, ADR-001 & aliasing and shallow freezing explain the history copy and the repetition key\\
+1.4 Collections & \texttt{loglens}, ADR-002 & a set for $O(1)$ repetition checks; \texttt{match} to dispatch actions\\
+1.5 Functions, tests & package, 30 tests, ADR-003 & closures as policies; the error hierarchy; fixtures and test doubles\\
+1.6 Integration & agent loop, ADR-000, demo & policy and executor separated, every stop explained\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{checkpoint}
+\textbf{Week 1 definition of done.} From a fresh clone of your repository,
+a teammate can create the environment from \texttt{requirements.txt} and
+run 46 passing tests and a clean mypy check by following the README alone;
+\texttt{main} carries the tag \texttt{v0.1.0}; \texttt{docs/} holds
+ADR-000 to ADR-003, the studio write-ups and the retrospective; and no
+secret, virtual environment or generated log is committed. Ask a classmate
+to try it, and fix whatever they trip over.
+\end{checkpoint}
+
+% ---------------------------------------------------------------------
+\subsection{Lesson Summary}
+\begin{itemize}
+  \item An agent loop is policy, executor and history, repeated until a
+        stop reason holds. The policy decides; the loop enforces.
+  \item Policy mistakes (unknown tool, bad arguments, invalid values) become
+        observations the policy can learn from; bugs in your code propagate.
+  \item Termination is guaranteed by the loop's shape (\texttt{for} over a
+        budget), and every exit carries a stop reason. ``Finished'' is not
+        ``succeeded''.
+  \item Guards have false positives; choosing limits is a documented
+        design decision, not a constant.
+  \item Frozen dataclasses and enums make the loop's data explicit and
+        checkable; frozen is shallow.
+  \item Docstrings and type hints become the tool descriptions a model
+        reads.
+  \item ADRs record context, decision, alternatives and consequences, and are
+        superseded, never deleted.
+\end{itemize}
+
+\subsection{Self-Check}
+\begin{enumerate}[label=\textbf{S\arabic*.}]
+  \item Which parts of today's loop will change when a language model
+        becomes the policy, and which will not?
+  \item Why does an unknown tool produce an observation, while an
+        \texttt{IndexError} inside a tool propagates?
+  \item Why does the executor call \texttt{signature().bind} before the tool
+        instead of catching \texttt{TypeError} from the call?
+  \item How is termination of \texttt{run\_agent} guaranteed?
+  \item Why can a \texttt{ToolCall} not be stored in a set, and how does the
+        loop detect repeats instead?
+  \item Scenario 3 stopped a reasonable task. Name the general trade-off
+        and one way to reduce it.
+  \item What does the \texttt{vandal} test protect against, and how did you
+        check that it can fail?
+  \item What are the five parts of an ADR, and what happens to an ADR whose
+        decision is reversed?
+\end{enumerate}
+
+\subsubsection*{Answers}
+\begin{enumerate}[label=\textbf{S\arabic*.}]
+  \item Only the policy changes. The registry, argument checks, guards,
+        history and stop reasons stay, because they must hold whoever
+        chooses the actions.
+  \item The unknown tool is the policy's mistake, which it can correct after
+        reading the observation. The \texttt{IndexError} is a bug in our code;
+        reporting it as an observation would hide it and mislead the model.
+  \item A \texttt{TypeError} raised by a bug inside the tool would be
+        misreported as bad arguments. \texttt{bind} checks only the call
+        against the parameter list, without running the tool.
+  \item It is a \texttt{for} loop over \texttt{range(1, max\_steps + 1)}, and
+        \texttt{max\_steps} must be at least 1; there is no unbounded loop to
+        escape.
+  \item Its \texttt{args} field is a dict, so the dataclass is unhashable.
+        The loop builds a hashable key from the tool name and the
+        \texttt{repr} of the sorted arguments.
+  \item Every guard against runaway behaviour also blocks some legitimate
+        behaviour (false positives). Reduce it by returning the cached
+        observation for a repeat and stopping only after several repeats.
+  \item A policy that modifies or erases the history it is given. Changing
+        \texttt{policy(list(steps))} to \texttt{policy(steps)} made exactly
+        this test fail.
+  \item Status, context, decision, alternatives, consequences. It is kept,
+        marked as superseded, and a new ADR records the new decision.
+\end{enumerate}
+
+\subsection{Deliverables for Today}
+\begin{itemize}
+  \item \texttt{week1/agent\_loop.py} and \texttt{tests/test\_agent\_loop.py},
+        merged into \texttt{main}; 46 passing tests; mypy clean on
+        \texttt{week1} and \texttt{tests}; tag \texttt{v0.1.0} pushed.
+  \item \texttt{docs/adr/000-tool-loop-architecture.md}, the recorded
+        three-minute demo with self-assessment, and
+        \texttt{docs/retro-week1.md}.
+\end{itemize}
+
+\subsection{Further Reading}
+\begin{itemize}
+  \item Yao et al.~\cite{yao2023react}, the ReAct paper: read the
+        introduction and the example trajectories, and compare them with
+        your traces.
+  \item Anthropic's \emph{Building Effective Agents}~\cite{anthropic2024effective},
+        on when to use an agent loop at all, and on stopping conditions.
+  \item Nygard~\cite{nygard2011adr}, the original two-page description of
+        ADRs.
+  \item The \texttt{dataclasses} documentation~\cite{pydocs_dataclasses},
+        ahead of Week~2.
+\end{itemize}

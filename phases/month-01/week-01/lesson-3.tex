@@ -1,0 +1,1030 @@
+% =====================================================================
+% Lesson 1.3 (Wednesday) -- Python's Data Model: Objects, Names, Numbers
+% and Text.  All outputs were produced by running the code shown with
+% CPython 3.13.10 on Windows 11 (Git Bash unless stated), default settings.
+% =====================================================================
+\section{Lesson 1.3 (Wednesday): Python's Data Model}
+\label{sec:lesson-1-3}
+
+\begin{lessonoutcomes}
+After this lesson you can:
+\begin{enumerate}[label=\arabic*.,nosep]
+  \item Describe every Python value as an object with an identity, a type
+        and a value, and every variable as a name bound to an object.
+  \item Predict the effect of assignment, mutation, function calls and
+        copying on shared objects, and avoid aliasing bugs.
+  \item Explain the difference between \texttt{is} and \texttt{==}, and
+        why only some objects can be dictionary keys.
+  \item Explain how integers and floating-point numbers are represented,
+        predict their rounding behaviour, and choose between
+        \texttt{float}, \texttt{Decimal} and \texttt{Fraction}.
+  \item Distinguish text (\texttt{str}, Unicode code points) from binary
+        data (\texttt{bytes}), and encode and decode correctly at program
+        boundaries.
+  \item Run an experiment with the predict--observe--explain method and
+        report the findings.
+\end{enumerate}
+\end{lessonoutcomes}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}l c X@{}}
+\toprule
+\textbf{Part} & \textbf{Time} & \textbf{Content}\\
+\midrule
+A. Concepts & 60 min & Sections \ref{ssec:l13-objects}--\ref{ssec:l13-typing}\\
+B. Guided lab & 150 min & Section \ref{ssec:l13-lab}: eight experiments and a findings report\\
+C. Studio & 30 min & Section \ref{ssec:l13-studio}: aliasing explanation, numeric-type ADR, two-minute talk\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{whyagents}
+Three of the most expensive classes of agent bugs live in this lesson.
+\emph{Shared mutable state}: two components hold the same conversation
+history or memory object, one changes it, and the other's behaviour changes
+without any visible cause. \emph{Money and limits}: token costs and budgets
+accumulated in binary floating point drift away from the invoice, and a
+budget check of the form \texttt{spent == limit} silently never fires.
+\emph{Text}: language models read and write Unicode, tokenise UTF-8 bytes,
+and bill by tokens, so a tool that mishandles encodings crashes or corrupts
+data exactly when its output is redirected to a log, a file or another
+process, which is how agents run tools. This lesson gives you the model
+that makes all three predictable.
+\end{whyagents}
+
+% ---------------------------------------------------------------------
+\subsection{Everything Is an Object}
+\label{ssec:l13-objects}
+
+The Python language reference states the model in one
+paragraph~\cite{pydocs_datamodel}: all data in a Python program is
+represented by objects or by relations between objects.
+
+\begin{definition}{Object}
+An \textbf{object} is a piece of memory managed by the interpreter, with
+three properties. Its \textbf{identity} never changes once it is created;
+\texttt{id(obj)} returns an integer that is unique among existing objects,
+and the operator \texttt{is} compares identities. Its \textbf{type}
+determines the operations it supports and the values it can hold;
+\texttt{type(obj)} returns it, and it never changes either. Its
+\textbf{value} may or may not change: objects whose value can change are
+\textbf{mutable} (lists, dicts, sets), objects whose value cannot change
+are \textbf{immutable} (ints, floats, strings, tuples, \texttt{None}).
+\end{definition}
+
+``Everything'' is meant literally. Numbers, functions, types and even
+\texttt{None} are objects:
+\begin{lstlisting}
+x = 42
+print(type(x), id(x) > 0, x)
+print(type(type(x)), type(print), type(None))
+print(isinstance(True, int), True + True)
+\end{lstlisting}
+\begin{terminal}
+<class 'int'> True 42
+<class 'type'> <class 'builtin_function_or_method'> <class 'NoneType'>
+True 2
+\end{terminal}
+
+The second line shows that a type is itself an object, of type
+\texttt{type}. The third shows a historical detail worth knowing:
+\texttt{bool} is a subclass of \texttt{int}, so \texttt{True} behaves as
+\texttt{1} in arithmetic. Code that counts with booleans works; code that
+checks \texttt{isinstance(value, int)} to reject booleans does not.
+
+\subsection{Names, Binding and Aliasing}
+\label{ssec:l13-names}
+
+In many languages a variable is a box that contains a value. In Python a
+variable is a \emph{name} attached to an object, like a label tied to a
+parcel. The statement \texttt{x = 42} does not put 42 into \texttt{x}; it
+\emph{binds} the name \texttt{x} to an integer object. Consequently, two
+names can be bound to the same object. This is called \textbf{aliasing},
+and it is the source of most surprising behaviour in Python programs.
+
+\begin{lstlisting}
+plan = ["search", "summarise"]
+backup = plan            # a second name for the SAME list
+backup.append("email")
+print("plan  :", plan)
+print("same object?", plan is backup)
+
+backup = backup + ["archive"]   # + builds a NEW list; backup is rebound
+print("plan  :", plan)
+print("backup:", backup)
+print("same object?", plan is backup)
+
+steps = plan
+steps += ["log"]                # += on a list mutates in place
+print("plan  :", plan)
+
+count = 1
+alias = count
+alias += 1                      # ints are immutable: += rebinds
+print("count :", count, "alias:", alias)
+\end{lstlisting}
+\begin{terminal}
+plan  : ['search', 'summarise', 'email']
+same object? True
+plan  : ['search', 'summarise', 'email']
+backup: ['search', 'summarise', 'email', 'archive']
+same object? False
+plan  : ['search', 'summarise', 'email', 'log']
+count : 1 alias: 2
+\end{terminal}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=6mm and 22mm,font=\small,
+  nm/.style={draw,fill=yellow!12,minimum width=16mm,minimum height=6mm,font=\ttfamily\small},
+  ob/.style={draw,rounded corners,fill=blue!6,minimum height=7mm,align=left,font=\ttfamily\small}]
+  \node[font=\bfseries] at (0,0.9) {Names};
+  \node[font=\bfseries,anchor=west] at (4,0.9) {Objects};
+  \node[nm] (plan) at (0,0) {plan};
+  \node[nm] (backup) at (0,-1.8) {backup};
+  \node[ob,anchor=west] (l1) at (4,0) {list ['search', 'summarise', 'email']};
+  \node[ob,anchor=west,fill=green!8] (l2) at (4,-1.8) {list ['search', 'summarise', 'email', 'archive']};
+  \draw[flow] (plan.east) -- (l1.west);
+  \draw[flow,dashed,gray] (backup.north east) -- node[lbl,left,pos=0.6,black]{before} ([yshift=-1mm]l1.south west);
+  \draw[flow] (backup.east) -- node[lbl,below]{after rebinding} (l2.west);
+\end{tikzpicture}
+\caption{Assignment binds names to objects. \texttt{backup = plan} gave one
+list two names; \texttt{backup + [...]} created a new list and rebound only
+\texttt{backup}.}
+\label{fig:l13-names}
+\end{figure}
+
+Two operations look similar and are completely different
+(Figure~\ref{fig:l13-names}):
+\begin{description}[leftmargin=!,labelwidth=2.2cm,font=\normalfont\bfseries]
+  \item[Mutation] changes the object itself
+        (\texttt{list.append}, \texttt{dict[key] = value},
+        \texttt{list += other}). Every name bound to that object sees the
+        change.
+  \item[Rebinding] attaches a name to a different object
+        (\texttt{name = expression}). Other names are unaffected.
+\end{description}
+
+The augmented assignment \texttt{+=} belongs to both categories depending
+on the type: for a mutable list it mutates in place, for an immutable int
+it computes a new object and rebinds. The model resolves the ambiguity:
+an immutable object \emph{cannot} be changed, so any operation that
+``changes'' it must produce a new object.
+
+\begin{underthehood}{call by sharing}
+Function arguments follow the same rule. Calling \texttt{f(plan)} binds
+the parameter name inside \texttt{f} to the caller's object; nothing is
+copied. The function can therefore \emph{mutate} the caller's object but
+cannot \emph{rebind} the caller's name. Liskov and colleagues named this
+evaluation strategy \emph{call by sharing} when designing the CLU
+language~\cite{liskov1977clu}; it is neither the ``call by value'' nor the
+``call by reference'' of older textbooks, and arguing about which of those
+Python uses is a sign that the model has not been understood. You will
+verify it in Experiment~2 of the lab.
+\end{underthehood}
+
+\subsection{Identity, Equality, Copies and Hashing}
+\label{ssec:l13-identity}
+
+\texttt{==} asks whether two objects have equal \emph{values};
+\texttt{is} asks whether two names refer to the \emph{same object}.
+\begin{lstlisting}
+a = int("1000")
+b = int("1000")
+print(a == b, a is b)
+
+result = None
+print(result is None)
+print([] == [], [] is [])
+\end{lstlisting}
+\begin{terminal}
+True False
+True
+True False
+\end{terminal}
+
+\begin{pitfall}{Never use \texttt{is} to compare numbers or strings}
+CPython keeps one shared object for each small integer from $-5$ to $256$
+and may merge identical constants in the same file, so \texttt{x is 7} can
+appear to work in a quick test and fail with other values or on another
+interpreter. Use \texttt{==} for values. The one standard use of
+\texttt{is} is comparing with singletons, above all \texttt{None}:
+\texttt{if result is None:}, as PEP~8 recommends.
+\end{pitfall}
+
+\paragraph{Copies.} Because assignment never copies, copying must be
+explicit. A \textbf{shallow copy} (\texttt{copy.copy(obj)},
+\texttt{list(lst)}, \texttt{dict(d)}, \texttt{lst[:]}) creates a new outer
+container whose elements are the \emph{same} objects as the original's. A
+\textbf{deep copy} (\texttt{copy.deepcopy(obj)}) recursively copies the
+elements too.
+
+\begin{lstlisting}
+import copy
+
+memory = {"user": "ada", "facts": ["likes tea"]}
+
+shallow = copy.copy(memory)
+deep = copy.deepcopy(memory)
+
+shallow["user"] = "alan"
+shallow["facts"].append("works at night")
+
+print("memory :", memory)
+print("shallow:", shallow)
+print("deep   :", deep)
+print(memory["facts"] is shallow["facts"], memory["facts"] is deep["facts"])
+\end{lstlisting}
+\begin{terminal}
+memory :  {'user': 'ada', 'facts': ['likes tea', 'works at night']}
+shallow: {'user': 'alan', 'facts': ['likes tea', 'works at night']}
+deep   : {'user': 'ada', 'facts': ['likes tea']}
+True False
+\end{terminal}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\small,
+  ob/.style={draw,rounded corners,fill=blue!6,minimum height=7mm,align=center,font=\ttfamily\footnotesize}]
+  \node[ob] (m) at (0,0) {memory (dict)};
+  \node[ob] (s) at (0,-1.4) {shallow (dict)};
+  \node[ob] (d) at (0,-2.8) {deep (dict)};
+  \node[ob,fill=orange!12] (f1) at (6,-0.7) {list ['likes tea', 'works at night']};
+  \node[ob,fill=green!10] (f2) at (6,-2.8) {list ['likes tea']};
+  \draw[flow] (m.east) -- node[lbl,above,sloped]{"facts"} (f1.west);
+  \draw[flow] (s.east) -- node[lbl,below,sloped]{"facts"} (f1.west);
+  \draw[flow] (d.east) -- node[lbl,above]{"facts"} (f2.west);
+\end{tikzpicture}
+\caption{After a shallow copy the two dicts are different objects that
+share the same inner list; the deep copy has its own list.}
+\label{fig:l13-copies}
+\end{figure}
+
+Reassigning \texttt{shallow["user"]} changed only the copy, because it
+rebinds a key of the new dict. Appending to \texttt{shallow["facts"]}
+changed the original, because both dicts share one list
+(Figure~\ref{fig:l13-copies}). This is precisely the agent-memory bug
+described at the start of the lesson.
+
+\paragraph{Hashing.} Dictionaries and sets locate entries by a
+\emph{hash}: an integer computed from the object's value (Thursday's lesson
+shows how). For that to work, an object's hash must never change while it
+is stored. Python therefore makes only \textbf{hashable} objects usable as
+dictionary keys or set members: immutable built-ins such as \texttt{int},
+\texttt{str} and \texttt{tuple}, the last only if every element is
+hashable too.
+\begin{lstlisting}
+visited = {("example.org", 443), ("example.org", 80)}
+print(("example.org", 443) in visited)
+print(hash("abc") == hash("abc"))
+
+try:
+    cache = {["search", "ada"]: "result"}
+except TypeError as exc:
+    print("TypeError:", exc)
+
+try:
+    key = ("search", ["ada"])
+    print(hash(key))
+except TypeError as exc:
+    print("TypeError:", exc)
+\end{lstlisting}
+\begin{terminal}
+True
+True
+TypeError: unhashable type: 'list'
+TypeError: unhashable type: 'list'
+\end{terminal}
+
+\begin{practice}{Freeze what you share}
+When state is handed from one component to another (a planner to a tool,
+an agent to a sub-agent), prefer immutable structures (tuples, frozen
+dataclasses from Week~2, \texttt{frozenset}) or pass an explicit deep copy.
+Then no receiver can change the sender's state by accident, and the
+handoff can also be used as a cache key. Week~3 introduces Pydantic models,
+which make this discipline easy to enforce.
+\end{practice}
+
+\subsection{Numbers}
+\label{ssec:l13-numbers}
+
+\paragraph{Integers} in Python have \emph{arbitrary precision}: they grow
+to whatever size the value needs. (CPython stores a large integer as an
+array of 30-bit digits.) Division needs care, because Python defines
+\texttt{//} as \emph{floor} division, rounding towards minus infinity, and
+\texttt{\%} so that \texttt{a == (a // b) * b + a \% b} always holds.
+\begin{lstlisting}
+print(2 ** 100)
+print(-7 // 2, -7 % 2, divmod(-7, 2))
+print(7 / 2, type(7 / 2))
+try:
+    int("9" * 5000)
+except ValueError as exc:
+    print("ValueError:", exc)
+\end{lstlisting}
+\begin{terminal}
+1267650600228229401496703205376
+-4 1 (-4, 1)
+3.5 <class 'float'>
+ValueError: Exceeds the limit (4300 digits) for integer string conversion: value has 5000 digits; use sys.set_int_max_str_digits() to increase the limit
+\end{terminal}
+
+\begin{underthehood}{why a 5000-digit number is refused}
+Converting between a decimal string and an integer takes time that grows
+quadratically with the number of digits in CPython. In 2022 this was
+recognised as a denial-of-service vulnerability (CVE-2020-10735): a
+service that parsed untrusted numbers, for instance from JSON, could be
+made to burn seconds of CPU on a single request. Python 3.11 introduced a
+default limit of 4300 digits for such conversions. The lesson generalises
+far beyond integers: any parser that receives input from outside, including
+the arguments a language model generates for your tools, needs limits on
+size and cost.
+\end{underthehood}
+
+\paragraph{Floating-point numbers} are \emph{not} real numbers. A Python
+\texttt{float} is an IEEE~754 binary64 value~\cite{ieee754-2019}: 64 bits
+divided into a sign, an exponent and a fraction
+(Figure~\ref{fig:l13-float}). The value is
+$(-1)^{s} \times 1.f \times 2^{\,e-1023}$, so a float has 53 significant
+binary digits (the leading 1 is implicit), about 15 to 17 decimal digits.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\small]
+  \draw[fill=red!15] (0,0) rectangle (0.5,0.7) node[midway]{$s$};
+  \draw[fill=blue!12] (0.5,0) rectangle (3.8,0.7) node[midway]{exponent $e$ (11 bits)};
+  \draw[fill=green!12] (3.8,0) rectangle (13,0.7) node[midway]{fraction $f$ (52 bits)};
+  \node[font=\scriptsize,anchor=north] at (0.25,0) {1 bit};
+  \node[font=\scriptsize,anchor=north] at (0.5,0) {63};
+  \node[font=\scriptsize,anchor=north] at (3.8,-0.05) {52};
+  \node[font=\scriptsize,anchor=north] at (13,0) {0};
+\end{tikzpicture}
+\caption{The IEEE 754 binary64 format used by Python's \texttt{float}.}
+\label{fig:l13-float}
+\end{figure}
+
+Just as $1/3$ has no finite decimal expansion, most decimal fractions,
+including $0.1$, have no finite \emph{binary} expansion. They are rounded
+to the nearest representable binary64 value, and the tiny errors
+accumulate:
+\begin{lstlisting}
+import math
+import sys
+from decimal import Decimal
+
+total = 0.0
+for _ in range(10):
+    total += 0.1
+print(total, total == 1.0, math.isclose(total, 1.0))
+print(Decimal(0.1))
+print((0.1).hex())
+print(sys.float_info.epsilon, sys.float_info.max)
+print(2.0 ** 53 + 1 == 2.0 ** 53)
+print(round(0.5), round(1.5), round(2.5), round(2.675, 2))
+nan = float("nan")
+print(nan == nan, math.isnan(nan), float("inf") > sys.float_info.max)
+\end{lstlisting}
+\begin{terminal}
+0.9999999999999999 False True
+0.1000000000000000055511151231257827021181583404541015625
+0x1.999999999999ap-4
+2.220446049250313e-16 1.7976931348623157e+308
+True
+0 2 2 2.67
+False True True
+\end{terminal}
+
+Read the output line by line, because each line is a rule:
+\begin{enumerate}[nosep]
+  \item Accumulated rounding error makes exact comparison fail; compare
+        floats with a tolerance (\texttt{math.isclose}).
+  \item \texttt{Decimal(0.1)} reveals the exact value the float actually
+        stores, slightly more than one tenth.
+  \item In hexadecimal the repeating binary pattern of $0.1$ is visible
+        (\texttt{999\ldots}), rounded up at the end (\texttt{a}).
+  \item Machine epsilon, $2^{-52}$, is the gap between $1.0$ and the next
+        float; relative precision is about $10^{-16}$.
+  \item Above $2^{53}$ not every integer is representable: adding 1 changes
+        nothing. Never store large identifiers or counters as floats.
+  \item \texttt{round} rounds halves to the \emph{even} neighbour
+        (``banker's rounding''), which avoids a systematic upward bias in
+        sums; and \texttt{round(2.675, 2)} gives \texttt{2.67} because the
+        float nearest to 2.675 is slightly below it, an example the Python
+        documentation itself uses~\cite{pydocs_floatingpoint}.
+  \item ``Not a number'' is not equal to anything, including itself.
+\end{enumerate}
+
+Goldberg's survey~\cite{goldberg1991floating} remains the standard
+treatment of these effects and is this lesson's academic reading.
+
+\paragraph{\texttt{Decimal} and \texttt{Fraction}.} The \texttt{decimal}
+module implements decimal floating point with user-chosen precision and
+rounding, designed for money; \texttt{fractions.Fraction} stores exact
+rational numbers. Create a \texttt{Decimal} from a \emph{string}:
+\texttt{Decimal(0.1)} inherits the float's error, \texttt{Decimal("0.1")}
+is exact. The difference matters at scale:
+\begin{lstlisting}
+from decimal import Decimal
+
+calls = 1_000_000
+float_total = 0.0
+decimal_total = Decimal("0")
+for _ in range(calls):
+    float_total += 0.0001             # example cost of one call, in USD
+    decimal_total += Decimal("0.0001")
+
+print(float_total)
+print(decimal_total)
+print(float_total == 100.0, decimal_total == Decimal("100"))
+\end{lstlisting}
+\begin{terminal}
+100.00000000219612
+100.0000
+False True
+\end{terminal}
+
+\begin{practice}{Money, budgets and limits}
+Record monetary amounts as \texttt{Decimal} built from strings (or as
+integers of the smallest unit, such as micro-dollars), state the rounding
+mode explicitly when you round (\texttt{quantize} with
+\texttt{ROUND\_HALF\_UP} or \texttt{ROUND\_HALF\_EVEN}, whichever your
+finance team specifies), and write limit checks as \texttt{spent >= limit},
+never \texttt{spent == limit}. Use floats for measurements where relative
+precision is what matters: latencies, similarity scores, embeddings.
+\end{practice}
+
+\subsection{Text: Code Points, Bytes and Encodings}
+\label{ssec:l13-text}
+
+Computers store bytes; people read characters. Python keeps the two
+strictly apart~\cite{pydocs_unicode}.
+
+\begin{definition}{Code point, \texttt{str}, \texttt{bytes} and encoding}
+\textbf{Unicode} assigns every character a number called a \textbf{code
+point}, written \texttt{U+00E9} for ``é''. A Python \textbf{\texttt{str}}
+is an immutable sequence of code points. A \textbf{\texttt{bytes}} object
+is an immutable sequence of integers from 0 to 255. An \textbf{encoding}
+is a rule for turning code points into bytes (\texttt{str.encode}) and
+back (\texttt{bytes.decode}). \textbf{UTF-8} is the encoding of the web
+and of nearly all modern tools: it uses one byte for ASCII and two to four
+bytes for other characters.
+\end{definition}
+
+\begin{lstlisting}
+import unicodedata
+
+word = "café"
+print(len(word), word.encode("utf-8"), len(word.encode("utf-8")))
+for ch in "a\u00e9\u20ac\U0001F916":
+    print(ch, f"U+{ord(ch):04X}", len(ch.encode("utf-8")), "bytes")
+
+coder = "\U0001F469\u200d\U0001F4BB"
+print(coder, len(coder), [f"U+{ord(c):04X}" for c in coder])
+
+composed = "caf\u00e9"
+decomposed = "cafe\u0301"
+print(composed, decomposed, composed == decomposed)
+print(unicodedata.normalize("NFC", decomposed) == composed)
+
+latin = "café".encode("latin-1")
+print(latin)
+try:
+    latin.decode("utf-8")
+except UnicodeDecodeError as exc:
+    print("UnicodeDecodeError:", exc)
+print(latin.decode("utf-8", errors="replace"))
+\end{lstlisting}
+\begin{terminal}[output; this book shows emoji as <robot> and <woman-technologist>]
+4 b'caf\xc3\xa9' 5
+a U+0061 1 bytes
+é U+00E9 2 bytes
+€ U+20AC 3 bytes
+<robot> U+1F916 4 bytes
+<woman-technologist> 3 ['U+1F469', 'U+200D', 'U+1F4BB']
+café café False
+True
+b'caf\xe9'
+UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe9 in position 3: unexpected end of data
+caf?
+\end{terminal}
+
+There are three different ``lengths'' for one piece of text, and an agent
+engineer needs all three:
+\begin{description}[leftmargin=!,labelwidth=3.2cm,font=\normalfont\bfseries]
+  \item[Code points] \texttt{len(text)}: what Python counts.
+        \texttt{"café"} has 4.
+  \item[Bytes] \texttt{len(text.encode("utf-8"))}: what is stored and
+        sent over the network. \texttt{"café"} has 5.
+  \item[User-perceived characters] what a person counts. The
+        ``woman technologist'' emoji is one picture but three code points
+        joined by an invisible ZERO WIDTH JOINER (\texttt{U+200D}).
+\end{description}
+Language models add a fourth: \emph{tokens}. Modern tokenisers split
+UTF-8 bytes into frequent sub-word units learned by byte-pair
+encoding~\cite{sennrich2016bpe}. A token is typically a few characters of
+English and often fewer of other scripts, so prices, context-window limits
+and rate limits measured in tokens cannot be computed from
+\texttt{len(text)}; you will measure them with the provider's token counter
+in Week~3.
+
+The output also shows two traps. \textbf{Normalisation:} ``é'' can be one
+code point (\texttt{U+00E9}) or ``e'' followed by a combining accent
+(\texttt{U+0301}). The two strings look identical and compare unequal until
+both are normalised to the same form, usually NFC~\cite{unicode_uax15}.
+Normalise text before comparing, deduplicating or using it as a key. And
+\textbf{decoding with the wrong encoding:} the Latin-1 byte \texttt{0xE9}
+is not valid UTF-8, so strict decoding raises an error, while
+\texttt{errors="replace"} substitutes the replacement character
+\texttt{U+FFFD} (printed here as \texttt{?}) and loses information.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=8mm and 14mm,font=\small]
+  \node[ext] (in) {file, network,\\process input};
+  \node[node,right=of in] (dec) {\texttt{bytes}};
+  \node[node,right=of dec,fill=green!8,minimum width=34mm,minimum height=12mm] (core) {\textbf{your program}\\works only with \texttt{str}};
+  \node[node,right=of core] (enc) {\texttt{bytes}};
+  \node[ext,right=of enc] (out) {file, network,\\process output};
+  \draw[flow] (in) -- (dec);
+  \draw[flow] (dec) -- node[lbl,above]{\texttt{decode}} (core);
+  \draw[flow] (core) -- node[lbl,above]{\texttt{encode}} (enc);
+  \draw[flow] (enc) -- (out);
+\end{tikzpicture}
+\caption{The ``Unicode sandwich'': decode bytes to text as soon as they
+enter, work with \texttt{str} inside, encode only when text leaves, and
+name the encoding explicitly at both edges.}
+\label{fig:l13-sandwich}
+\end{figure}
+
+\paragraph{Encodings at program boundaries.} Figure~\ref{fig:l13-sandwich}
+shows the discipline, popularised in Python circles as the \emph{Unicode
+sandwich}~\cite{batchelder2012unicode}. Every boundary has an encoding,
+and Python chooses one for you if you do not: for \texttt{open()} it is the
+platform's preferred encoding, which on Windows is often a legacy code page
+such as \texttt{cp1252}, not UTF-8. A file written in UTF-8 and read back
+with the default encoding on such a machine does not necessarily fail; it
+can silently produce \emph{mojibake}, garbled text such as
+\texttt{cafÃ©}, which then flows onward as if it were correct. You will
+reproduce this in Experiment~8. Python's UTF-8 Mode (\texttt{python -X
+utf8}, or the environment variable \texttt{PYTHONUTF8=1}) makes UTF-8 the
+default everywhere, and PEP~686 makes UTF-8 Mode the default from Python
+3.15~\cite{pep686}. Until every machine you support runs such a version,
+the rule is simple: \emph{always pass} \texttt{encoding="utf-8"}.
+
+\subsection{Dynamic and Strong Typing, \texttt{None} and Truthiness}
+\label{ssec:l13-typing}
+
+Python is \textbf{dynamically typed}: names have no type, objects do, so
+one name can be bound to a string and later to an integer. It is also
+\textbf{strongly typed}: operations between incompatible types raise an
+error instead of guessing a conversion.
+\begin{lstlisting}
+value = "3"
+print(type(value))
+value = 3
+print(type(value))
+try:
+    print("3" + 4)
+except TypeError as exc:
+    print("TypeError:", exc)
+print(int("3") + 4, "3" + str(4))
+for v in [0, 0.0, "", [], {}, None, "0", [0], -1]:
+    print(repr(v), bool(v))
+\end{lstlisting}
+\begin{terminal}
+<class 'str'>
+<class 'int'>
+TypeError: can only concatenate str (not "int") to str
+7 34
+0 False
+0.0 False
+'' False
+[] False
+{} False
+None False
+'0' True
+[0] True
+-1 True
+\end{terminal}
+
+Every object has a \emph{truth value}. Zero numbers, empty containers and
+\texttt{None} are false; everything else is true, including the string
+\texttt{"0"} and a list containing a zero. \texttt{None} is the single
+object meaning ``no value''; functions without a \texttt{return} statement
+return it.
+
+\begin{pitfall}{Truthiness hides the difference between ``empty'' and ``missing''}
+\texttt{if not result:} is true when \texttt{result} is \texttt{None}
+(the tool returned nothing) \emph{and} when it is \texttt{[]} (the tool
+searched and found nothing) \emph{and} when it is \texttt{0}. For an agent
+these mean different things: retry, report ``no matches'', or use the
+number. When the distinction matters, write \texttt{if result is None:}
+explicitly. On Friday you will add type hints such as
+\texttt{list[str] | None} so that a type checker reminds you.
+\end{pitfall}
+
+% ---------------------------------------------------------------------
+\subsection{Guided Lab 1.3: Data-Model Experiments}
+\label{ssec:l13-lab}
+\startlab
+
+\textbf{Goal.} Turn the concepts above into knowledge you can defend, by
+running eight small experiments and writing a findings report. Each
+experiment follows the \emph{predict--observe--explain} method from science
+education~\cite{white1992probing}: you commit to a prediction in writing
+\emph{before} running the code, then explain any difference using the
+model. A wrong prediction followed by a correct explanation is worth more
+than a lucky guess, so do not skip the prediction.
+
+\textbf{Protocol for every experiment.}
+\begin{enumerate}[nosep]
+  \item Type the program into \texttt{data\_model/<name>.py} (do not
+        copy and paste; typing makes you read).
+  \item In \texttt{FINDINGS.md}, under the experiment's heading, write
+        your \emph{Prediction}: the exact output you expect.
+  \item Run it and paste the \emph{Observation}.
+  \item Write the \emph{Explanation} in two to four sentences using the
+        terms of this lesson (object, name, binding, mutation, hash,
+        binary64, code point, encoding\ldots).
+\end{enumerate}
+
+\labstep{Branch and set up the report}
+\begin{shellcode}[PowerShell or bash, in week1-lab]
+git switch -c feature/data-model
+mkdir data_model
+\end{shellcode}
+Create \texttt{data\_model/FINDINGS.md}:
+\begin{lstlisting}[language={},numbers=none,title={\footnotesize\itshape data\_model/FINDINGS.md}]
+# Data-model findings
+
+Python version: (output of python --version)
+Operating system:
+
+## Experiment 1: Aliasing
+Prediction:
+Observation:
+Explanation:
+\end{lstlisting}
+Repeat the four-line block for each experiment as you reach it.
+
+\labstep{Experiment 1: aliasing and rebinding}
+Program: the \texttt{aliasing.py} listing in
+Section~\ref{ssec:l13-names}. Before running, predict all seven lines;
+the third and fourth are where most people go wrong. Then answer in the
+explanation: why did \texttt{plan} gain \texttt{"log"} but not
+\texttt{"archive"}?
+
+\labstep{Experiment 2: call by sharing}
+\begin{lstlisting}
+def add_step(steps: list[str], step: str) -> None:
+    steps.append(step)          # mutates the caller's object
+
+
+def replace_steps(steps: list[str]) -> None:
+    steps = ["reset"]           # rebinds the local name only
+
+
+plan = ["search"]
+add_step(plan, "summarise")
+replace_steps(plan)
+print(plan)
+\end{lstlisting}
+\begin{terminal}
+['search', 'summarise']
+\end{terminal}
+Extend the experiment: write \texttt{replace\_steps\_in\_place} that
+\emph{does} empty the caller's list and refill it with \texttt{"reset"}
+(hint: slice assignment, \texttt{steps[:] = [...]}), and add its output to
+the report. Then state, in one sentence, the rule a reviewer should apply to
+any function that receives a list or dict.
+
+\labstep{Experiment 3: the shared-memory bug}
+Program: \texttt{copies.py} from Section~\ref{ssec:l13-identity}. Predict
+all four lines. Then draw Figure~\ref{fig:l13-copies} yourself for the
+state \emph{before} the appends, and add the drawing (a photo or a text
+sketch) to the report. Finally, write a function
+\texttt{handoff(memory: dict) -> dict} that returns a copy safe to give to
+another component, and demonstrate with an \texttt{is} check that no
+mutable object is shared.
+
+\labstep{Experiment 4: identity, equality and hashability}
+Programs: \texttt{identity.py} and \texttt{hashing.py} from
+Section~\ref{ssec:l13-identity}. Add one line to \texttt{identity.py}:
+\texttt{print(int("5") is int("5"))}. Predict it, run it, and explain why
+the answer differs from the \texttt{1000} case (small-integer caching) and
+why that is exactly the reason never to rely on it. For
+\texttt{hashing.py}, explain why the tuple \texttt{("search", ["ada"])}
+cannot be hashed even though tuples are immutable.
+
+\labstep{Experiment 5: integers}
+Program: \texttt{integers.py} from Section~\ref{ssec:l13-numbers}. In the
+explanation, verify the identity \texttt{a == (a // b) * b + a \% b} for
+$a = -7$, $b = 2$ by hand, and state one input source in an agent system
+that should be protected by a size limit like the 4300-digit rule.
+
+\labstep{Experiment 6: floating point and the cost ledger}
+Programs: \texttt{floats.py} and the ledger listing from
+Section~\ref{ssec:l13-numbers}. Predict every line before running; most
+students mispredict at least three. Then write \texttt{money.py}, a token
+cost calculator using \texttt{Decimal}:
+\begin{lstlisting}
+from decimal import ROUND_HALF_UP, Decimal
+from fractions import Fraction
+
+# Example prices only: USD per one million tokens.
+price_in = Decimal("3.00")
+price_out = Decimal("15.00")
+tokens_in, tokens_out = 12_345, 678
+
+cost = (tokens_in * price_in + tokens_out * price_out) / Decimal(1_000_000)
+print(cost)
+print(cost.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
+
+float_cost = (tokens_in * 3.00 + tokens_out * 15.00) / 1_000_000
+print(float_cost)
+
+print(Decimal(0.1) == Decimal("0.1"))
+print(Fraction(1, 3) + Fraction(1, 6))
+\end{lstlisting}
+\begin{terminal}
+0.047205
+0.0472
+0.047205
+False
+1/2
+\end{terminal}
+Notice that for one call the float result \emph{looks} right; errors are
+small per operation and large in aggregate, which is why the ledger, not a
+single call, is the convincing test. Record that observation. The prices
+are examples, not any provider's real prices.
+
+\labstep{Experiment 7: text and encodings}
+Program: \texttt{text.py} from Section~\ref{ssec:l13-text}. Run it in a
+terminal (emoji display correctly in Windows Terminal and most Linux
+terminals). Then extend it: for the sentence
+\texttt{"Agents read na\textbackslash u00efve caf\textbackslash u00e9 menus \textbackslash U0001F916"} (30 code points, 35 bytes) print the number of code points
+and of UTF-8 bytes, and write a function \texttt{same\_text(a, b)} that
+compares two strings after NFC normalisation. Test it on the composed and
+decomposed ``café''.
+
+\labstep{Experiment 8: files, the console and the environment}
+\label{step:l13-files}
+\begin{lstlisting}
+import locale
+from pathlib import Path
+
+path = Path("notes.txt")
+path.write_text("Agent notes: caf\u00e9, \U0001F916\n", encoding="utf-8")
+print(path.read_bytes())
+print(path.read_text(encoding="utf-8"), end="")
+print("default encoding:", locale.getpreferredencoding(False))
+try:
+    print(path.read_text(encoding="cp1252"), end="")
+except UnicodeDecodeError as exc:
+    print("UnicodeDecodeError:", exc)
+\end{lstlisting}
+\begin{terminal}[output on Windows; on Linux and macOS the default is usually UTF-8 and the line ends in \textbackslash n]
+b'Agent notes: caf\xc3\xa9, \xf0\x9f\xa4\x96\r\n'
+Agent notes: café, <robot>
+default encoding: cp1252
+Agent notes: cafÃ©, ðŸ¤–
+\end{terminal}
+Three findings for the report. \emph{First}, the file ends in
+\texttt{\textbackslash r\textbackslash n} although the program wrote
+\texttt{\textbackslash n}: text mode translates newlines to the platform's
+convention on Windows (pass \texttt{newline="\textbackslash n"} to
+\texttt{write\_text} to prevent it). \emph{Second}, the emoji took four
+bytes, exactly as Experiment~7 predicted. \emph{Third}, and most
+important, reading UTF-8 bytes as \texttt{cp1252} raised \emph{no error}:
+it produced mojibake. A crash would at least have been noticed.
+
+Now redirect the output of \texttt{text.py} (bash shown; in PowerShell use
+\texttt{2> e.txt} the same way and read \texttt{\$LASTEXITCODE}):
+\begin{shellcode}[Git Bash on Windows]
+python text.py > t.txt 2> e.txt; echo "exit=$?"; tail -1 e.txt
+python -X utf8 text.py > t.txt; echo "exit=$?"
+\end{shellcode}
+\begin{terminal}
+exit=1
+UnicodeEncodeError: 'charmap' codec can't encode character '\U0001f916' in position 0: character maps to <undefined>
+exit=0
+\end{terminal}
+The same program that printed perfectly in the terminal crashes when its
+output goes to a file. Windows consoles accept Unicode directly, but a
+redirected stdout is a plain byte stream, and Python encoded it with the
+legacy code page, which has no robot. UTF-8 Mode fixes it, as would the
+variables \texttt{PYTHONUTF8=1} or \texttt{PYTHONIOENCODING=utf-8}, or a
+call to \texttt{sys.stdout.reconfigure(encoding="utf-8")} at start-up.
+
+\begin{underthehood}{same machine, same program, different result}
+When this experiment was first run in PowerShell on the author's machine it
+did \emph{not} crash. The reason was found with the tools of
+Lesson~1.1: that PowerShell session had the environment variable
+\texttt{PYTHONIOENCODING=utf-8:surrogateescape} set, while the Git Bash
+session had no such variable, and \texttt{sys.stdout.encoding} was
+\texttt{utf-8} in one and \texttt{cp1252} in the other. Behaviour that
+depends on the environment will differ between your terminal, a teammate's
+laptop, a CI runner and an agent's sandbox. The professional response is
+not to rely on any of them: set the encoding explicitly in code or in the
+container image, and test the redirected case. On Linux and macOS your
+default is probably already UTF-8; run the experiment with
+\texttt{PYTHONIOENCODING=ascii} to see the same failure.
+\end{underthehood}
+
+\labstep{Report, commit and merge}
+Complete \texttt{FINDINGS.md} with a final section, \emph{Rules I will
+follow}, listing at most seven rules you derived from your own experiments,
+each with the experiment number that supports it. Then:
+\begin{shellcode}[PowerShell or bash]
+git add data_model
+git commit -m "Add data-model experiments and findings report"
+git switch main
+git merge feature/data-model
+git push
+\end{shellcode}
+
+\begin{checkpoint}
+\texttt{git log --oneline -3} shows the experiments commit on
+\texttt{main}, \texttt{git status} is clean, and \texttt{notes.txt},
+\texttt{t.txt} and \texttt{e.txt} were either deleted or deliberately
+committed. Decide which, and say why in the report: generated output files
+usually do not belong in a repository.
+\end{checkpoint}
+
+\subsubsection*{Troubleshooting}
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.2cm}
+    >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Symptom} & \textbf{Likely cause} & \textbf{Fix}\\
+\midrule
+\texttt{SyntaxError: (unicode error)} in a string with \texttt{\textbackslash u} & A Windows path such as \texttt{"C:\textbackslash users"} was read as an escape & Use forward slashes, \texttt{pathlib}, or a raw string \texttt{r"C:\textbackslash users"}\\
+Emoji show as boxes or question marks in the terminal & The terminal font or code page cannot display them & Use Windows Terminal or VS Code's terminal; the data are still correct\\
+\texttt{UnicodeEncodeError: 'charmap'} when output is redirected & Redirected stdout uses the legacy code page & \texttt{python -X utf8}, or \texttt{PYTHONUTF8=1}\\
+\texttt{UnicodeDecodeError} reading a file & File is not in the encoding you named & Find the real encoding; do not ``fix'' with \texttt{errors="ignore"}\\
+Garbled text such as \texttt{Ã©} & UTF-8 bytes were decoded as \texttt{cp1252} or Latin-1 & Always pass \texttt{encoding="utf-8"}\\
+\texttt{TypeError: unhashable type} & A list or dict used as a dict key or set member & Use a tuple or \texttt{frozenset}, or a string key\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsubsection*{Stretch Challenges}
+\begin{enumerate}
+  \item \textbf{Kahan summation.} Implement compensated (Kahan) summation
+        and show that it removes the ledger's float error of about
+        $2\times10^{-9}$ (on CPython 3.13 it returns exactly
+        \texttt{100.0}). Compare with \texttt{math.fsum} and with the
+        built-in \texttt{sum}, which since Python 3.12 also uses a
+        compensated algorithm for floats, so
+        \texttt{sum([0.0001] * 1\_000\_000)} is \texttt{100.0} while the
+        \texttt{+=} loop is not. Explain in the report why a compensated
+        sum still does not make floats suitable for money (hint: is each
+        individual \texttt{0.0001} exact?).
+  \item \textbf{Measure an object.} Use \texttt{sys.getsizeof} to measure
+        an empty list, a list of 1000 integers and a list of 1000
+        references to the \emph{same} integer. Explain why the last two
+        differ less than you might expect, using the names-and-objects
+        model.
+  \item \textbf{An encoding detector, honestly.} Write a function that
+        tries to decode bytes as UTF-8 and reports failure with the byte
+        offset. Explain in two sentences why no program can reliably detect
+        an unknown 8-bit encoding, and what that implies for data your
+        agents ingest.
+\end{enumerate}
+
+% ---------------------------------------------------------------------
+\subsection{Architecture and Communication Studio}
+\label{ssec:l13-studio}
+
+\begin{studio}{explaining an aliasing bug}
+A teammate's agent sometimes ``remembers'' facts from a different user's
+session. The code creates each session with
+\texttt{session = dict(DEFAULT\_SESSION)}, where
+\texttt{DEFAULT\_SESSION = \{"user": None, "facts": []\}}. In a short
+written explanation (at most 150 words plus one diagram in the style of
+Figure~\ref{fig:l13-copies}), explain the cause to the teammate without
+blaming them, propose the fix, and propose one test that would have caught
+the bug.
+\end{studio}
+
+\begin{studio}{a numeric-type decision}
+Write ADR-001, \emph{Numeric representation for the cost ledger}, as an
+\emph{Architecture Decision Record}: a short document with five parts
+(status, context, decision, alternatives, consequences)~\cite{nygard2011adr}.
+Lesson~1.6 explains the format in full. Consider at least three alternatives: \texttt{float},
+\texttt{Decimal}, and integers of a smallest unit such as micro-dollars.
+Use your own Experiment~6 numbers as evidence, and state the rounding rule
+and where in the system rounding is allowed to happen.
+\end{studio}
+
+\begin{studio}{the two-minute explanation}
+A product manager asks: ``The model's limit is 200,000 tokens; why can't
+we just check \texttt{len(text) < 200000}?'' In two minutes and without
+jargon, explain code points, bytes and tokens, show one example from your
+Experiment~7 output, and say what the team should do instead. Assess
+yourself with the rubric from Lesson~1.1.
+\end{studio}
+
+% ---------------------------------------------------------------------
+\subsection{Lesson Summary}
+\begin{itemize}
+  \item Every value is an \textbf{object} with identity, type and value;
+        every variable is a \textbf{name} bound to an object. Assignment
+        never copies.
+  \item \textbf{Mutation} changes an object and is seen through every name;
+        \textbf{rebinding} moves one name. Functions receive the caller's
+        objects (call by sharing).
+  \item \texttt{==} compares values, \texttt{is} compares identity; use
+        \texttt{is} only for \texttt{None} and other singletons. Shallow
+        copies share inner objects; deep copies do not.
+  \item Only \textbf{hashable} (in practice, immutable) objects can be
+        dictionary keys and set members.
+  \item Integers are exact and unbounded; floats are IEEE~754 binary64,
+        approximate, and compared with a tolerance. Use \texttt{Decimal}
+        from strings, or integer minor units, for money.
+  \item \texttt{str} holds code points, \texttt{bytes} holds bytes.
+        Decode at input, encode at output, always name the encoding, and
+        test the redirected case.
+\end{itemize}
+
+\subsection{Self-Check}
+\begin{enumerate}[label=\textbf{S\arabic*.}]
+  \item After \texttt{a = [1, 2]; b = a; a = a + [3]}, what is
+        \texttt{b}? And after \texttt{a = [1, 2]; b = a; a += [3]}?
+  \item A function \texttt{reset(history)} executes
+        \texttt{history = []}. Why does the caller's list keep its
+        elements, and how would you write the function so that it empties
+        the caller's list?
+  \item Why can a tuple of strings be a dictionary key but a list of
+        strings cannot?
+  \item Why is \texttt{0.1 + 0.2 == 0.3} false, and how should the
+        comparison be written?
+  \item What is wrong with \texttt{Decimal(0.1)}, and what should be
+        written instead?
+  \item \texttt{len("naïve")} is 5 but the string occupies 6 bytes in a
+        UTF-8 file. Explain both numbers.
+  \item A script works in your terminal but fails with
+        \texttt{UnicodeEncodeError} in CI. Give the most likely cause and
+        two fixes.
+  \item Why is \texttt{if not result:} risky when \texttt{result} comes
+        from a search tool?
+\end{enumerate}
+
+\subsubsection*{Answers}
+\begin{enumerate}[label=\textbf{S\arabic*.}]
+  \item \texttt{[1, 2]}: \texttt{a + [3]} created a new list and rebound
+        \texttt{a}. \texttt{[1, 2, 3]}: \texttt{+=} mutated the list that
+        both names refer to.
+  \item The assignment rebinds the function's local name only. Mutate the
+        object instead: \texttt{history.clear()} or
+        \texttt{history[:] = []}.
+  \item A key's hash must never change. A tuple of strings is immutable,
+        so its hash is fixed; a list can change after insertion, so lists
+        are unhashable.
+  \item None of the three values is exactly representable in binary64,
+        and the rounding errors do not cancel. Use
+        \texttt{math.isclose(0.1 + 0.2, 0.3)}, or \texttt{Decimal} if exact
+        decimal arithmetic is required.
+  \item It converts the float, error included, so it is not exactly one
+        tenth. Write \texttt{Decimal("0.1")}.
+  \item Five code points; ``ï'' (\texttt{U+00EF}) needs two bytes in UTF-8,
+        the other four characters one each.
+  \item In CI stdout is redirected and encoded with a non-UTF-8 default.
+        Fix with \texttt{PYTHONUTF8=1} (or \texttt{python -X utf8}) in the
+        CI environment, or \texttt{sys.stdout.reconfigure(encoding="utf-8")}
+        in the program.
+  \item It cannot distinguish ``no answer'' (\texttt{None}) from ``found
+        nothing'' (\texttt{[]}) or a zero count; the agent may retry, give
+        up or report wrongly. Test \texttt{is None} explicitly.
+\end{enumerate}
+
+\subsection{Deliverables for Today}
+\begin{itemize}
+  \item \texttt{data\_model/} with the eight experiment programs and their
+        extensions, merged into \texttt{main} and pushed.
+  \item \texttt{data\_model/FINDINGS.md} with a prediction, observation and
+        explanation for every experiment, and your ``Rules I will follow''.
+  \item The aliasing explanation and ADR-001, committed under
+        \texttt{docs/}, and your two-minute explanation with a
+        self-assessment.
+\end{itemize}
+
+\subsection{Further Reading}
+\begin{itemize}
+  \item Python Language Reference, \emph{Data model}, section ``Objects,
+        values and types''~\cite{pydocs_datamodel}.
+  \item Goldberg, \emph{What Every Computer Scientist Should Know About
+        Floating-Point Arithmetic}~\cite{goldberg1991floating}, sections 1
+        and 2; and the Python tutorial chapter on floating
+        point~\cite{pydocs_floatingpoint}.
+  \item Python \emph{Unicode HOWTO}~\cite{pydocs_unicode} and Unicode
+        Standard Annex~\#15 on normalisation forms~\cite{unicode_uax15}.
+  \item Batchelder, \emph{Pragmatic Unicode}~\cite{batchelder2012unicode},
+        the talk that popularised the Unicode sandwich.
+  \item Sennrich, Haddow and Birch~\cite{sennrich2016bpe}, the paper that
+        brought byte-pair encoding to neural language processing.
+  \item Liskov et al.~\cite{liskov1977clu}, for the origin of call by
+        sharing.
+\end{itemize}

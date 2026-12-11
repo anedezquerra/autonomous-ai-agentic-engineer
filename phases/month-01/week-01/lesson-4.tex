@@ -1,0 +1,1330 @@
+% =====================================================================
+% Lesson 1.4 (Thursday) -- Collections, Iteration and Control Flow, with
+% Complexity.  All outputs were produced by running the code shown with
+% CPython 3.13.10 on Windows 11 (Git Bash). Timings come from one laptop
+% and will differ on yours; the growth ratios, not the milliseconds, are
+% the result.
+% =====================================================================
+\section{Lesson 1.4 (Thursday): Collections, Iteration and Complexity}
+\label{sec:lesson-1-4}
+
+\begin{lessonoutcomes}
+After this lesson you can:
+\begin{enumerate}[label=\arabic*.,nosep]
+  \item Express decisions and repetition with \texttt{if}, \texttt{match},
+        \texttt{for}, \texttt{while}, \texttt{break}, \texttt{continue}
+        and the loop \texttt{else} clause.
+  \item Explain the iteration protocol, write generators, and build lazy
+        pipelines that process data larger than memory.
+  \item State the cost of common operations on lists, tuples, dicts, sets
+        and deques in Big-O notation, and explain those costs from how the
+        structures are built.
+  \item Choose among \texttt{list}, \texttt{dict}, \texttt{set},
+        \texttt{Counter}, \texttt{defaultdict} and \texttt{deque} for a task,
+        and justify the choice.
+  \item Measure running time and memory honestly, and read growth rates
+        from measurements.
+  \item Build a streaming command-line log analyser with a documented
+        contract.
+\end{enumerate}
+\end{lessonoutcomes}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}l c X@{}}
+\toprule
+\textbf{Part} & \textbf{Time} & \textbf{Content}\\
+\midrule
+A. Concepts & 60 min & Sections \ref{ssec:l14-control}--\ref{ssec:l14-measure}\\
+B. Guided lab & 150 min & Section \ref{ssec:l14-lab}: \texttt{loglens}, a streaming log analyser, and a timing study\\
+C. Studio & 30 min & Section \ref{ssec:l14-studio}: complexity review, ADR-002, two-minute talk\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{whyagents}
+Agents spend their lives in loops over collections: messages in a
+conversation, documents returned by retrieval, tool calls in a plan, lines
+in a log, rows in a result set. The structure you choose decides whether a
+step costs microseconds or seconds once real data arrives, and whether a
+long-running agent's memory stays flat or grows until the process is
+killed. Today's \texttt{match} statement is also the cleanest way in Python
+to route the structured actions a language model emits, and
+\texttt{deque(maxlen=N)} is the simplest model of an agent's sliding
+context window.
+\end{whyagents}
+
+% ---------------------------------------------------------------------
+\subsection{Control Flow: Decisions and Loops}
+\label{ssec:l14-control}
+
+You have used \texttt{if}/\texttt{elif}/\texttt{else} and simple loops
+since Monday. Three further tools complete the picture.
+
+\paragraph{Loops with \texttt{break}, \texttt{continue} and \texttt{else}.}
+\texttt{break} leaves the loop immediately; \texttt{continue} skips to the
+next iteration; and a loop's \texttt{else} block runs only if the loop
+finished \emph{without} \texttt{break}. Lesson~1.1's validation loop used
+exactly this to tell ``accepted'' from ``ran out of attempts''. Use
+\texttt{while} when the number of iterations is unknown in advance, and
+always give it a bound: an agent loop is a \texttt{while} loop with a step
+budget.
+
+\paragraph{Structural pattern matching.} Python 3.10 added the
+\texttt{match} statement~\cite{pep636}. It compares a value against
+\emph{patterns} that describe its shape, binds the parts you name, and
+runs the first case that fits. That is exactly the problem of handling a
+tool call proposed by a language model: check that it has the expected
+structure and types, extract the arguments, and reject everything else.
+\begin{lstlisting}
+def route(action: dict) -> str:
+    match action:
+        case {"tool": "search", "query": str(query)} if query.strip():
+            return f"searching for {query!r}"
+        case {"tool": "email", "to": str(to), "body": str()}:
+            return f"drafting email to {to}"
+        case {"tool": str(name)}:
+            return f"error: unknown tool or bad arguments for {name!r}"
+        case _:
+            return "error: not a tool call"
+
+
+print(route({"tool": "search", "query": "pgvector indexes"}))
+print(route({"tool": "search", "query": "   "}))
+print(route({"tool": "email", "to": "ada@example.com", "body": "Hi"}))
+print(route({"tool": "delete_everything"}))
+print(route({"answer": 42}))
+\end{lstlisting}
+\begin{terminal}
+searching for 'pgvector indexes'
+error: unknown tool or bad arguments for 'search'
+drafting email to ada@example.com
+error: unknown tool or bad arguments for 'delete_everything'
+error: not a tool call
+\end{terminal}
+
+Read the patterns carefully. A \emph{mapping pattern}
+\texttt{\{"tool": "search", ...\}} matches any dict that has at least those
+keys with matching values (extra keys are allowed). \texttt{str(query)}
+matches only a string and binds it to \texttt{query}. The \emph{guard}
+\texttt{if query.strip()} adds a condition, so a blank query falls through
+to the next case. \texttt{str()} with no name checks the type without
+binding. The wildcard \texttt{\_} matches anything and must come last.
+Cases are tried in order, so the most specific come first.
+
+\begin{pitfall}{A bare name in a pattern captures; it does not compare}
+\texttt{case LIMIT:} does not test whether the value equals a variable
+called \texttt{LIMIT}; it matches \emph{anything} and binds it to a new
+name \texttt{LIMIT}. Python refuses a bare capture pattern before other
+cases for this reason. To compare with a constant, use a dotted name
+(\texttt{case Status.DONE:}) or a literal.
+\end{pitfall}
+
+\subsection{The Iteration Protocol and Generators}
+\label{ssec:l14-iteration}
+
+A \texttt{for} loop works on lists, strings, dicts, files and many other
+objects because they all follow one small protocol.
+
+\begin{definition}{Iterable and iterator}
+An \textbf{iterable} is an object that can produce an iterator when you
+call \texttt{iter(obj)}. An \textbf{iterator} is an object that returns the
+next item each time you call \texttt{next(it)}, and raises
+\texttt{StopIteration} when there are no more. The statement
+\texttt{for x in obj:} calls \texttt{iter(obj)} once, then \texttt{next}
+repeatedly, and stops quietly at \texttt{StopIteration}.
+\end{definition}
+
+A \textbf{generator function} is the easiest way to write an iterator: any
+function containing \texttt{yield}. Calling it runs \emph{none} of its
+body; it returns a generator object. Each \texttt{next} runs the body until
+the next \texttt{yield}, hands out that value, and freezes the function's
+state until it is asked again.
+
+\begin{lstlisting}
+steps = ["plan", "act", "observe"]
+it = iter(steps)
+print(next(it), next(it), next(it))
+try:
+    next(it)
+except StopIteration:
+    print("StopIteration: the iterator is exhausted")
+
+
+def countdown(n: int):
+    print("  (generator started)")
+    while n > 0:
+        yield n
+        n -= 1
+
+
+gen = countdown(3)
+print("created", type(gen).__name__)
+print(list(gen))
+print(list(gen))
+
+squares = (x * x for x in range(10**12))
+print(next(squares), next(squares), next(squares))
+\end{lstlisting}
+\begin{terminal}
+plan act observe
+StopIteration: the iterator is exhausted
+created generator
+  (generator started)
+[3, 2, 1]
+[]
+0 1 4
+\end{terminal}
+
+Three facts are visible in the output. ``generator started'' appears only
+when \texttt{list} begins consuming, not when \texttt{countdown(3)} is
+called: generators are \textbf{lazy}. The second \texttt{list(gen)} is
+empty: an iterator is \textbf{single-use}, and once exhausted it stays
+exhausted. And the last line computed three squares from a range of a
+trillion numbers instantly, because a \emph{generator expression}
+\texttt{(... for ...)} produces values on demand instead of building a
+list.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=7mm and 9mm,font=\small]
+  \node[ext] (file) {\texttt{app.log}\\on disk};
+  \node[node,right=of file] (lines) {file object\\\footnotesize yields lines};
+  \node[node,right=of lines] (recs) {\texttt{records()}\\\footnotesize yields dicts};
+  \node[node,right=of recs,fill=green!8] (sum) {\texttt{summarise()}\\\footnotesize consumes};
+  \draw[flow] (file) -- (lines);
+  \draw[flow] (lines) -- (recs);
+  \draw[flow] (recs) -- (sum);
+  \draw[flow,dashed,rounded corners] (sum.south) -- ++(0,-7mm) -| node[lbl,below,pos=0.25]{\texttt{next()}: pull one item at a time} (lines.south);
+\end{tikzpicture}
+\caption{A lazy pipeline from the lab. The consumer pulls one record at a
+time; only one line is in flight, so memory use does not depend on the
+size of the file.}
+\label{fig:l14-pipeline}
+\end{figure}
+
+Chaining generators gives a \emph{pipeline} (Figure~\ref{fig:l14-pipeline})
+in which each stage pulls one item from the stage before it. An open text
+file is itself an iterator over lines, so a pipeline that starts from a
+file can process a 50~GB log with a few kilobytes of memory. You will
+measure exactly this in the lab.
+
+\begin{pitfall}{Iterating an exhausted iterator gives no error}
+Passing a generator to two consumers (say, \texttt{len(list(stream))} for
+a count and then a \texttt{for} loop for the processing) leaves the second
+consumer with nothing, silently. If data must be traversed twice, either
+materialise it once into a list (accepting the memory cost) or restructure
+the code to do both jobs in one pass, as \texttt{summarise} does in the
+lab.
+\end{pitfall}
+
+\paragraph{Built-ins that consume iterables.} Learn these well; they
+replace most hand-written index loops.
+\begin{lstlisting}
+tools = ["search", "email", "calendar"]
+latency = [120, 340, 95]
+
+for i, name in enumerate(tools, start=1):
+    print(i, name)
+print(dict(zip(tools, latency)))
+print(sorted(zip(tools, latency), key=lambda pair: pair[1]))
+print({name: ms for name, ms in zip(tools, latency) if ms < 200})
+print(any(ms > 300 for ms in latency), all(ms > 50 for ms in latency))
+try:
+    list(zip(tools, [1, 2], strict=True))
+except ValueError as exc:
+    print("ValueError:", exc)
+\end{lstlisting}
+\begin{terminal}
+1 search
+2 email
+3 calendar
+{'search': 120, 'email': 340, 'calendar': 95}
+[('calendar', 95), ('search', 120), ('email', 340)]
+{'search': 120, 'calendar': 95}
+True True
+ValueError: zip() argument 2 is shorter than argument 1
+\end{terminal}
+
+\texttt{enumerate} supplies a counter, so you never need
+\texttt{range(len(...))}. \texttt{zip} walks several iterables in step;
+by default it stops at the shortest \emph{silently}, which hides
+length-mismatch bugs, so pass \texttt{strict=True} (Python 3.10+) whenever
+the inputs must have the same length. \texttt{sorted} takes a \texttt{key}
+function and returns a new list; its sort is \emph{stable}, so items with
+equal keys keep their original order. \texttt{any} and \texttt{all} stop
+as soon as the answer is known.
+
+\subsection{Algorithmic Complexity}
+\label{ssec:l14-complexity}
+
+To compare designs before measuring them, engineers describe how the cost
+of an operation \emph{grows} with the size $n$ of its input.
+
+\begin{definition}{Big-O notation}
+A function $f(n)$ is $O(g(n))$ if there are constants $c > 0$ and $n_0$
+such that $f(n) \le c \cdot g(n)$ for all $n \ge n_0$: beyond some size,
+$f$ grows no faster than $g$ up to a constant factor~\cite{cormen2022clrs,knuth1976bigomicron}.
+In practice we write the cost of an operation as $O(1)$ (constant),
+$O(\log n)$, $O(n)$ (linear), $O(n \log n)$ or $O(n^2)$ (quadratic), and
+we usually mean the \emph{average} or \emph{amortised} cost unless we say
+``worst case''.
+\end{definition}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}l l X@{}}
+\toprule
+\textbf{Class} & \textbf{Doubling $n$\ldots} & \textbf{Typical source}\\
+\midrule
+$O(1)$ & leaves the time unchanged & dict or set lookup, list index, \texttt{append}\\
+$O(\log n)$ & adds a constant & binary search in a sorted list (\texttt{bisect})\\
+$O(n)$ & doubles the time & one pass over the data; \texttt{x in list}\\
+$O(n \log n)$ & slightly more than doubles & sorting\\
+$O(n^2)$ & quadruples the time & a linear operation inside a loop over the data\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The middle column is the practical test. Big-O hides constant factors, so
+a quadratic algorithm can win on ten items; it cannot win on a million.
+The most common way to write an accidental $O(n^2)$ program in Python is
+to call an $O(n)$ operation (\texttt{x in some\_list},
+\texttt{some\_list.pop(0)}, \texttt{some\_list.insert(0, x)},
+\texttt{some\_list.index(x)}) once per item.
+
+\begin{underthehood}{amortised cost}
+A single operation can occasionally be expensive while the \emph{average}
+over a long sequence stays cheap. \texttt{list.append} is the classic
+example (next section): most appends write into spare capacity, but
+occasionally the list must allocate a larger array and copy everything.
+Because the capacity grows by a constant \emph{factor} each time, the
+total copying for $n$ appends is proportional to $n$, so the amortised
+cost per append is $O(1)$. Amortised analysis is covered rigorously in
+Cormen et al.~\cite{cormen2022clrs}, chapter 16.
+\end{underthehood}
+
+\subsection{How Lists Work}
+\label{ssec:l14-lists}
+
+A Python list is a \textbf{dynamic array}: one contiguous block of memory
+holding \emph{references} to objects (Figure~\ref{fig:l14-list}), plus a
+length and a capacity. Indexing is $O(1)$ because the address of element
+$i$ is computed directly. Appending is amortised $O(1)$. Inserting or
+removing at the front is $O(n)$, because every following reference must
+shift by one slot.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\small,
+  cell/.style={draw,minimum width=9mm,minimum height=7mm,font=\ttfamily\scriptsize}]
+  \node[node,align=left] (hdr) at (0,0) {\textbf{list object}\\\footnotesize length = 5\\\footnotesize capacity = 8};
+  \foreach \i in {0,...,4} {
+    \node[cell,fill=blue!8] (c\i) at (2.6+0.9*\i,0) {ref};
+    \node[font=\scriptsize,above=0mm of c\i] {\i};
+  }
+  \foreach \i in {5,6,7} {
+    \node[cell,fill=gray!5] (c\i) at (2.6+0.9*\i,0) {--};
+    \node[font=\scriptsize,above=0mm of c\i] {\i};
+  }
+  \draw[flow] (hdr.east) -- (c0.west);
+  \foreach \i/\v/\y in {0/'plan'/-1.3,1/'act'/-2.1,2/42/-1.3,3/None/-2.1,4/3.14/-1.3} {
+    \node[draw,rounded corners,fill=green!6,font=\ttfamily\scriptsize,minimum height=5mm]
+      (o\i) at (2.6+0.9*\i,\y) {\v};
+    \draw[-{Stealth[length=1.6mm]}] (c\i.south) -- (o\i.north);
+  }
+  \node[font=\scriptsize,align=left,anchor=west] at (7.3,-1.7) {objects live\\elsewhere in memory};
+\end{tikzpicture}
+\caption{A list stores references in a contiguous array with spare
+capacity. Slots 5--7 are allocated but unused, ready for the next
+appends.}
+\label{fig:l14-list}
+\end{figure}
+
+You can watch the over-allocation happen:
+\begin{lstlisting}
+import sys
+
+items = []
+last = sys.getsizeof(items)
+print(f"len=0 size={last} bytes")
+for i in range(40):
+    items.append(i)
+    size = sys.getsizeof(items)
+    if size != last:
+        print(f"len={len(items):<3} size={size} bytes")
+        last = size
+\end{lstlisting}
+\begin{terminal}
+len=0 size=56 bytes
+len=1   size=88 bytes
+len=5   size=120 bytes
+len=9   size=184 bytes
+len=17  size=248 bytes
+len=25  size=312 bytes
+len=33  size=376 bytes
+\end{terminal}
+
+On a 64-bit build each reference takes 8 bytes. The size jumps only at
+lengths 1, 5, 9, 17, 25 and 33, so the capacity went 4, 8, 16, 24, 32, 40
+slots: each reallocation reserves room for several future appends, and
+between jumps \texttt{append} is a single store. (The exact growth pattern
+is an implementation detail of CPython and has changed between versions.)
+
+For a queue, where items are added at one end and removed at the other,
+use \texttt{collections.deque}, a double-ended queue built from linked
+blocks, which adds and removes at \emph{either} end in $O(1)$. A deque
+created with \texttt{maxlen=N} discards the oldest item automatically when
+full, which makes it a ready-made sliding window.
+
+\subsection{How Dictionaries and Sets Work}
+\label{ssec:l14-dicts}
+
+Dicts and sets are \textbf{hash tables}. To store a key, Python computes
+\texttt{hash(key)}, reduces it to an index into a table of slots, and
+stores the entry there. To look a key up, it computes the same index and
+checks that slot, comparing with \texttt{==} to confirm. If the slot is
+taken by a different key (a \emph{collision}), it probes a sequence of
+other slots determined by the hash. CPython keeps the table at most about
+two-thirds full and allocates a larger table (at least twice the number of
+live entries) when that limit is reached, so probe sequences stay short:
+lookup, insertion and deletion are $O(1)$ on average, and the occasional
+resize is amortised exactly like a list's.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\small,
+  cell/.style={draw,minimum width=40mm,minimum height=6mm,font=\ttfamily\scriptsize,anchor=west}]
+  \node[node] (key) at (0,0) {key\\\texttt{"max\_steps"}};
+  \node[node,right=10mm of key] (h) {\texttt{hash(key)}\\\footnotesize 64-bit integer};
+  \node[node,right=10mm of h] (m) {index =\\\footnotesize hash \& (size $-$ 1)};
+  \draw[flow] (key) -- (h);
+  \draw[flow] (h) -- (m);
+  \foreach \i/\t/\f in {0/empty/gray!5,1/"model": "example-model"/blue!8,2/empty/gray!5,
+                        3/"max\_steps": 8/green!10,4/"timeout\_s": 30/blue!8,5/empty/gray!5} {
+    \node[cell,fill=\f] (s\i) at (8.6,0.9-0.6*\i-0.6) {\t};
+    \node[font=\scriptsize,anchor=west] at (s\i.east) {\i};
+  }
+  \draw[flow] (m.south) |- (s3.west);
+\end{tikzpicture}
+\caption{A hash table (simplified to six slots). The key's hash selects a
+slot directly, so finding it does not depend on how many other entries
+exist.}
+\label{fig:l14-hash}
+\end{figure}
+
+Three consequences follow from the design:
+\begin{enumerate}
+  \item \textbf{Keys must be hashable} (Lesson~1.3): if a key's hash
+        could change after insertion, it would be stored in the wrong slot
+        and never found again.
+  \item \textbf{Average $O(1)$ is not worst-case $O(1)$.} If many keys
+        collide, lookups degrade towards $O(n)$.
+  \item \textbf{Order is preserved.} Since CPython 3.6 the table stores
+        entries in a compact array in insertion order, with a separate
+        index array of slots; Python 3.7 made iteration in insertion order
+        a guarantee of the language.
+\end{enumerate}
+
+\begin{lstlisting}
+config = {"model": "example-model", "temperature": 0.2, "max_steps": 8}
+config["timeout_s"] = 30
+print(list(config))
+del config["temperature"]
+config["temperature"] = 0.0
+print(list(config))
+\end{lstlisting}
+\begin{terminal}
+['model', 'temperature', 'max_steps', 'timeout_s']
+['model', 'max_steps', 'timeout_s', 'temperature']
+\end{terminal}
+
+Updating an existing key keeps its position; deleting and re-inserting
+moves it to the end.
+
+\begin{underthehood}{hash flooding and randomised hashing}
+The second consequence is a security problem. In 2003 Crosby and Wallach
+showed that an attacker who can choose keys (for example the field names of
+a submitted form) can make them all collide, turning each insertion into an
+$O(n)$ operation and a server's request handling into $O(n^2)$: an
+\emph{algorithmic complexity attack}~\cite{crosby2003algorithmic}. The
+defence, enabled by default since Python 3.3, is to mix a random secret
+into the hash of strings and bytes, chosen afresh for every process:
+\begin{shellcode}[bash: the same expression in three processes]
+python -c "print(hash('agent'), hash(42))"
+python -c "print(hash('agent'), hash(42))"
+PYTHONHASHSEED=0 python -c "print(hash('agent'))"
+\end{shellcode}
+\begin{terminal}
+5351352133029480391 42
+1050092395593838064 42
+2725908358874524292
+\end{terminal}
+The string's hash differs on every run; an integer's does not; fixing
+\texttt{PYTHONHASHSEED} makes it repeatable (useful for debugging, unsafe
+for servers). Two practical rules follow: never store \texttt{hash()} of a
+string in a file or database, or use it to shard data across processes,
+because it will differ tomorrow; and never let untrusted input choose
+unlimited numbers of keys without a size limit, the same lesson as the
+4300-digit rule of Lesson~1.3.
+\end{underthehood}
+
+\subsection{Choosing a Collection}
+\label{ssec:l14-choosing}
+
+The table summarises average costs for the operations you will use most;
+the Python wiki's \emph{TimeComplexity} page lists more~\cite{pywiki_timecomplexity}.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}l >{\raggedright\arraybackslash}X l@{}}
+\toprule
+\textbf{Structure} & \textbf{Operation} & \textbf{Average cost}\\
+\midrule
+\texttt{list} & index \texttt{a[i]}, \texttt{append}, \texttt{pop()} from the end & $O(1)$\\
+              & \texttt{x in a}, \texttt{insert(0, x)}, \texttt{pop(0)}, \texttt{remove(x)} & $O(n)$\\
+              & \texttt{sort()}, \texttt{sorted(a)} & $O(n \log n)$\\
+\texttt{dict} & \texttt{d[k]}, \texttt{d[k] = v}, \texttt{k in d}, \texttt{del d[k]} & $O(1)$\\
+\texttt{set} & \texttt{x in s}, \texttt{add}, \texttt{discard} & $O(1)$\\
+             & union \texttt{s | t}, intersection \texttt{s \& t} & $O(|s| + |t|)$, $O(\min(|s|,|t|))$\\
+\texttt{deque} & \texttt{append}, \texttt{appendleft}, \texttt{pop}, \texttt{popleft} & $O(1)$\\
+               & index in the middle \texttt{q[i]} & $O(n)$\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{description}[leftmargin=!,labelwidth=2.9cm,font=\normalfont\bfseries]
+  \item[\texttt{list}] ordered sequence you append to and index; the
+        default container.
+  \item[\texttt{tuple}] fixed record or immutable sequence; hashable if
+        its elements are; use for keys and for data handed to other
+        components.
+  \item[\texttt{dict}] lookup by key; the workhorse of Python and of JSON.
+  \item[\texttt{set}] membership and uniqueness (``have I seen this
+        document?''), and set algebra.
+  \item[\texttt{Counter}] a dict that counts; \texttt{most\_common(k)}
+        returns the top $k$.
+  \item[\texttt{defaultdict}] a dict that creates a default value for a
+        missing key, such as an empty list for grouping.
+  \item[\texttt{deque}] queues, and bounded windows with \texttt{maxlen}.
+\end{description}
+
+\begin{underthehood}{Python's sort}
+\texttt{list.sort} and \texttt{sorted} use \emph{Timsort}, written by Tim
+Peters in 2002: a stable merge sort that detects runs already in order, so
+nearly sorted data (common in logs and time series) sorts in close to
+linear time, and the worst case is $O(n \log n)$. Since Python 3.11 the
+rule that decides which runs to merge is \emph{Powersort}, by Munro and
+Wild~\cite{munro2018powersort}, which has provably near-optimal merge
+costs. It is a good example of research reaching every Python user without
+any change to their code.
+\end{underthehood}
+
+\subsection{Measuring Honestly}
+\label{ssec:l14-measure}
+
+Big-O predicts \emph{growth}; only measurement tells you actual time on
+actual data. Measurements are easy to get wrong, so follow four rules:
+\begin{enumerate}
+  \item \textbf{Use a monotonic high-resolution clock:}
+        \texttt{time.perf\_counter()}, or the \texttt{timeit} module, which
+        also repeats the code for you. Never \texttt{time.time()} for
+        intervals.
+  \item \textbf{Repeat and take the minimum.} Other programs, caches and
+        the operating system only ever make code \emph{slower}, so the
+        fastest of several runs is the best estimate of the code's own cost.
+  \item \textbf{Measure growth, not single points.} Time the same code at
+        several sizes that double, and look at the ratio between
+        consecutive times: about 2 means linear, about 4 quadratic.
+  \item \textbf{Record the context:} machine, Python version and input
+        sizes. A number without its context cannot be reproduced.
+\end{enumerate}
+For memory, \texttt{tracemalloc} reports the peak memory Python allocated
+while it was running, which is what you need to compare two designs.
+
+% ---------------------------------------------------------------------
+\subsection{Guided Lab 1.4: \texttt{loglens}, a Streaming Log Analyser}
+\label{ssec:l14-lab}
+\startlab
+
+\textbf{Goal.} Build \texttt{loglens}, a command-line tool that summarises
+an agent application log: record counts by level, malformed lines,
+distinct users, the most frequent errors, 95th-percentile latency per
+component, and the most recent errors. It must handle files larger than
+memory, so it streams. Then run a timing study that shows, with your own
+numbers, why the choice of collection matters.
+
+\labstep{Branch and generate a reproducible log}
+\begin{shellcode}[PowerShell or bash, in week1-lab]
+git switch -c feature/loglens
+mkdir loglens
+cd loglens
+\end{shellcode}
+Create \texttt{gen\_logs.py}. It writes 200,000 lines that look like an
+agent's operational log, with about one line in a thousand deliberately
+corrupted. A fixed random seed makes the file identical on every machine.
+\begin{lstlisting}
+"""gen_logs.py: write a reproducible synthetic agent log for Lesson 1.4.
+
+Usage:
+    python gen_logs.py [LINES]      (default 200000; writes app.log)
+"""
+
+import random
+import sys
+from datetime import datetime, timedelta, timezone
+
+LEVELS = ["DEBUG", "INFO", "INFO", "INFO", "WARNING", "ERROR"]
+COMPONENTS = ["planner", "retriever", "tool:search", "tool:email", "llm"]
+ERRORS = [
+    "timeout after 30s",
+    "rate limit exceeded",
+    "invalid tool arguments",
+    "connection reset",
+    "schema validation failed",
+]
+
+
+def main(argv: list[str]) -> int:
+    lines = int(argv[0]) if argv else 200_000
+    rng = random.Random(42)          # fixed seed: same file on every machine
+    start = datetime(2026, 1, 7, 9, 0, tzinfo=timezone.utc)
+    with open("app.log", "w", encoding="utf-8", newline="\n") as out:
+        for i in range(lines):
+            if rng.random() < 0.001:
+                out.write("#### corrupted line\n")
+                continue
+            ts = (start + timedelta(seconds=i)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            level = rng.choice(LEVELS)
+            component = rng.choice(COMPONENTS)
+            user = f"u{rng.randrange(5000):04d}"
+            latency = int(rng.lognormvariate(5, 0.6))
+            msg = rng.choice(ERRORS) if level == "ERROR" else "ok"
+            out.write(f"{ts} {level} {component} user={user} "
+                      f"latency_ms={latency} msg={msg}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+\end{lstlisting}
+\begin{shellcode}[bash (PowerShell: Get-Content app.log -TotalCount 3)]
+python gen_logs.py
+head -3 app.log
+\end{shellcode}
+\begin{terminal}
+2026-01-07T09:00:00Z DEBUG tool:search user=u2006 latency_ms=50 msg=ok
+2026-01-07T09:00:01Z WARNING planner user=u4837 latency_ms=136 msg=ok
+2026-01-07T09:00:02Z WARNING llm user=u0217 latency_ms=185 msg=ok
+\end{terminal}
+
+\begin{checkpoint}
+Your first three lines should match these exactly: same seed, same
+generator, same output. \texttt{app.log} is about 14~MB. Add
+\texttt{app.log} to \texttt{.gitignore}: it is generated data and can be
+recreated with one command. The latencies follow a log-normal distribution,
+a common model for service response times: most are moderate, a few are
+very large.
+\end{checkpoint}
+
+\labstep{Parse one line, defensively}
+Create \texttt{loglens.py} and start with the parser. Each line has six
+space-separated fields, and the message (the last) may itself contain
+spaces, so split at most five times.
+\begin{lstlisting}
+LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+
+
+def parse_line(line: str) -> dict | None:
+    """Turn one log line into a record, or None if it is malformed."""
+    parts = line.rstrip("\n").split(" ", 5)
+    if len(parts) != 6 or parts[1] not in LEVELS:
+        return None
+    ts, level, component, user, latency, msg = parts
+    if not (user.startswith("user=") and latency.startswith("latency_ms=")
+            and msg.startswith("msg=")):
+        return None
+    try:
+        latency_ms = int(latency.removeprefix("latency_ms="))
+    except ValueError:
+        return None
+    return {
+        "ts": ts,
+        "level": level,
+        "component": component,
+        "user": user.removeprefix("user="),
+        "latency_ms": latency_ms,
+        "msg": msg.removeprefix("msg="),
+    }
+\end{lstlisting}
+Try it in the REPL with \texttt{python -i loglens.py} (\texttt{-i} runs
+the file, then leaves you at the prompt with its functions defined): parse
+a good line, the corrupted line, a line whose latency is
+\texttt{latency\_ms=fast}, and an empty string. Every malformed case must
+return \texttt{None} rather than raise. Note that the membership test
+\texttt{parts[1] not in LEVELS} scans a four-element tuple: $O(n)$ with
+$n = 4$ is perfectly fine. Complexity matters when $n$ can grow.
+
+\labstep{Stream records with a generator}
+\begin{lstlisting}
+from collections import Counter
+from collections.abc import Iterable, Iterator
+
+
+def records(lines: Iterable[str], counts: Counter) -> Iterator[dict]:
+    """Yield parsed records lazily; count malformed lines in counts."""
+    for line in lines:
+        record = parse_line(line)
+        if record is None:
+            counts["malformed"] += 1
+            continue
+        yield record
+\end{lstlisting}
+The function accepts \emph{any} iterable of strings: an open file, a list
+in a test, or lines arriving from a network stream. Malformed lines are
+counted, not silently dropped and not fatal, which is the policy you
+argued for in Lesson~1.1's projects: report what you could not read.
+Check laziness in the REPL: after
+\texttt{stream = records(open("app.log", encoding="utf-8"), counts)},
+\texttt{counts} is still empty; after \texttt{next(stream)} it is still
+empty (the first line is valid); after \texttt{sum(1 for \_ in stream)}
+it contains \texttt{189}.
+
+\labstep{Aggregate in one pass with the right structures}
+\begin{lstlisting}
+from collections import Counter, defaultdict, deque
+
+
+def summarise(stream: Iterable[dict], window: int) -> dict:
+    levels: Counter = Counter()
+    errors: Counter = Counter()
+    latencies: defaultdict[str, list[int]] = defaultdict(list)
+    users: set[str] = set()
+    recent_errors: deque = deque(maxlen=window)
+
+    for record in stream:
+        levels[record["level"]] += 1
+        latencies[record["component"]].append(record["latency_ms"])
+        users.add(record["user"])
+        match record:
+            case {"level": "ERROR", "msg": msg}:
+                errors[msg] += 1
+                recent_errors.append(record)
+            case _:
+                pass
+
+    return {
+        "levels": levels,
+        "errors": errors,
+        "latencies": latencies,
+        "users": users,
+        "recent_errors": recent_errors,
+    }
+\end{lstlisting}
+Each structure was chosen for a reason you should be able to state:
+\texttt{Counter} because a missing key counts as zero;
+\texttt{defaultdict(list)} because each new component needs an empty list
+without a membership check; a \texttt{set} because only distinctness
+matters and membership is $O(1)$; and a \texttt{deque(maxlen=window)}
+because only the last few errors are wanted and older ones should fall off
+automatically, in $O(1)$, without the whole error history ever being kept.
+That last structure is a miniature of how an agent keeps a bounded window of
+recent conversation. The \texttt{match} routes records by shape; when
+you add rules for warnings or slow requests, they become further cases.
+
+\labstep{Report, including a percentile}
+Averages hide the slow requests that users notice, so latency is reported
+as the 95th percentile: the value that 95\% of requests do not exceed.
+\begin{lstlisting}
+import math
+
+
+def percentile(values: list[int], p: float) -> int:
+    """Nearest-rank percentile: the smallest value >= p% of the data."""
+    ordered = sorted(values)
+    rank = math.ceil(p / 100 * len(ordered))
+    return ordered[max(rank, 1) - 1]
+\end{lstlisting}
+This is the \emph{nearest-rank} definition, which always returns an
+observed value. Other definitions interpolate between values; the standard
+library's \texttt{statistics.quantiles} offers two methods and can give
+slightly different numbers. Whichever you use, name the method in the
+report, because dashboards that disagree by a few milliseconds usually
+disagree about the definition, not the data. The cost is dominated by the
+sort, $O(n \log n)$ per component. Write \texttt{report(summary, counts,
+top)} yourself, returning a list of lines in the format shown in
+Step~\ref{step:l14-run}; the complete program at the end of the lab
+contains one solution.
+
+\labstep{Add the command-line interface}
+\label{step:l14-run}
+Use the standard library's \texttt{argparse} module instead of reading
+\texttt{sys.argv} by hand. It generates \texttt{--help}, converts and
+validates types, and reports usage errors with exit code 2, matching the
+contract you designed for \texttt{sysprobe}.
+\begin{lstlisting}
+import argparse
+import sys
+
+EXIT_OK = 0
+EXIT_READ_ERROR = 1
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="loglens",
+                                     description="Summarise an agent log.")
+    parser.add_argument("logfile")
+    parser.add_argument("--top", type=int, default=5)
+    parser.add_argument("--window", type=int, default=3)
+    args = parser.parse_args(argv)
+
+    counts: Counter = Counter()
+    try:
+        with open(args.logfile, encoding="utf-8") as handle:
+            summary = summarise(records(handle, counts), args.window)
+    except OSError as exc:
+        print(f"error: cannot read {args.logfile}: {exc.strerror}",
+              file=sys.stderr)
+        return EXIT_READ_ERROR
+
+    for line in report(summary, counts, args.top):
+        print(line)
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+\end{lstlisting}
+\begin{shellcode}[PowerShell or bash]
+python loglens.py app.log
+\end{shellcode}
+\begin{terminal}
+records        : 199811
+malformed      : 189
+distinct users : 5000
+levels         : DEBUG=33349, INFO=99935, WARNING=33351, ERROR=33176
+top 5 errors:
+    6722  connection reset
+    6669  invalid tool arguments
+    6639  schema validation failed
+    6622  timeout after 30s
+    6524  rate limit exceeded
+p95 latency by component (ms):
+  llm            401
+  planner        401
+  retriever      395
+  tool:email     397
+  tool:search    399
+last 3 errors:
+  2026-01-09T16:33:16Z retriever: invalid tool arguments
+  2026-01-09T16:33:17Z tool:email: schema validation failed
+  2026-01-09T16:33:18Z planner: schema validation failed
+\end{terminal}
+
+\begin{checkpoint}
+Records plus malformed lines equal 200,000, so every line is accounted
+for. Because the log is generated from a fixed seed, every number above
+should match yours exactly. Then test the contract:
+\texttt{python loglens.py nope.log} must print
+\texttt{error: cannot read nope.log: No such file or directory} on stderr
+and exit with 1; \texttt{python loglens.py app.log --top many} must print
+argparse's usage message and \texttt{invalid int value: 'many'} and exit
+with 2.
+\end{checkpoint}
+
+\labstep{Measure memory: all at once versus streaming}
+Save \texttt{memory\_study.py} next to \texttt{app.log}:
+\begin{lstlisting}
+"""memory_study.py: peak memory of reading a log all at once vs streaming."""
+
+import tracemalloc
+
+
+def count_all_at_once(path: str) -> int:
+    with open(path, encoding="utf-8") as handle:
+        lines = handle.readlines()            # every line in memory at once
+    return sum(1 for line in lines if " ERROR " in line)
+
+
+def count_streaming(path: str) -> int:
+    with open(path, encoding="utf-8") as handle:
+        return sum(1 for line in handle if " ERROR " in line)
+
+
+for func in (count_all_at_once, count_streaming):
+    tracemalloc.start()
+    errors = func("app.log")
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    print(f"{func.__name__:<18} errors={errors}  peak={peak / 1024:,.0f} KiB")
+\end{lstlisting}
+\begin{terminal}
+count_all_at_once  errors=33176  peak=23,565 KiB
+count_streaming    errors=33176  peak=26 KiB
+\end{terminal}
+Same answer, nine hundred times less memory. The all-at-once version also
+needs \emph{more} memory than the 14~MB file, because each line becomes a
+separate string object with its own header. Memory for the streaming
+version is constant: it would be the same for a file a thousand times
+larger.
+
+\labstep{Measure time: the timing study}
+\label{step:l14-timing}
+Save \texttt{timing\_study.py}. It compares two ways of removing duplicates
+(the core of ``have I already retrieved this document?'') and two ways of
+draining a queue, at sizes that double.
+\begin{lstlisting}
+"""timing_study.py: measure how running time grows with input size."""
+
+import random
+import time
+from collections import deque
+
+
+def unique_with_list(items: list[str]) -> list[str]:
+    seen: list[str] = []
+    for item in items:
+        if item not in seen:          # scans the whole list: O(len(seen))
+            seen.append(item)
+    return seen
+
+
+def unique_with_set(items: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for item in items:
+        if item not in seen:          # one hash lookup: O(1) on average
+            seen.add(item)
+            result.append(item)
+    return result
+
+
+def drain_list(n: int) -> None:
+    queue = list(range(n))
+    while queue:
+        queue.pop(0)                  # shifts every remaining element
+
+
+def drain_deque(n: int) -> None:
+    queue = deque(range(n))
+    while queue:
+        queue.popleft()               # O(1) at either end
+
+
+def best_of(func, arg, repeats: int = 3) -> float:
+    """Return the fastest of several runs, in milliseconds."""
+    timings = []
+    for _ in range(repeats):
+        start = time.perf_counter()
+        func(arg)
+        timings.append(time.perf_counter() - start)
+    return min(timings) * 1000
+
+
+def main() -> None:
+    rng = random.Random(7)
+    print(f"{'n':>7} {'list ms':>9} {'set ms':>8} {'pop(0) ms':>10} {'deque ms':>9}")
+    for n in (2_000, 4_000, 8_000, 16_000, 32_000):
+        ids = [f"id{i}" for i in range(n)]
+        rng.shuffle(ids)
+        assert unique_with_list(ids) == unique_with_set(ids)
+        print(f"{n:>7} {best_of(unique_with_list, ids):>9.1f} "
+              f"{best_of(unique_with_set, ids):>8.2f} "
+              f"{best_of(drain_list, n * 10):>10.1f} "
+              f"{best_of(drain_deque, n * 10):>9.2f}")
+
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+\begin{terminal}[output on the author's laptop (the queue columns use 10n items); expect about two minutes]
+      n   list ms   set ms  pop(0) ms  deque ms
+   2000      24.6     0.19      139.1      0.75
+   4000     108.0     0.34      307.4      1.73
+   8000     436.3     0.87     1045.6      2.86
+  16000    1863.2     1.44     3243.2      6.35
+  32000    8678.9     3.07    35333.2     14.47
+\end{terminal}
+
+The \texttt{assert} line is part of the method: before timing two
+implementations, prove they compute the same result. Now read the growth.
+Each time $n$ doubles, the list-based deduplication takes about
+4.4, 4.0, 4.3 and 4.7 times longer, the signature of $O(n^2)$; the
+set-based version takes about twice as long, the signature of $O(n)$.
+At $n = 32{,}000$ the difference is 8.7 seconds against 3 milliseconds,
+a factor of almost 3000, and the factor itself keeps growing with $n$.
+Figure~\ref{fig:l14-growth} plots the same data on logarithmic axes,
+where a power law becomes a straight line whose slope is the exponent.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{loglogaxis}[
+  width=0.8\linewidth, height=6.4cm,
+  xlabel={input size $n$ (log scale)},
+  ylabel={best time, ms (log scale)},
+  xmin=1500, xmax=42000, ymin=0.1, ymax=100000,
+  grid=major, grid style={gray!20},
+  axis line style={gray!60}, tick style={gray!60},
+  tick label style={font=\footnotesize}, label style={font=\small},
+  log basis x=2,
+  xtick={2000,4000,8000,16000,32000},
+  xticklabels={2k,4k,8k,16k,32k},
+  clip=false,
+]
+\addplot[seriesA, line width=1pt, mark=square*, mark size=2.4pt,
+  mark options={draw=white, line width=0.8pt}]
+  coordinates {(2000,24.6) (4000,108.0) (8000,436.3) (16000,1863.2) (32000,8678.9)}
+  node[pos=1, anchor=south east, font=\footnotesize, text=black, yshift=4pt]
+    {\texttt{x in list}: slope $\approx 2$};
+\addplot[seriesB, line width=1pt, mark=*, mark size=2.4pt,
+  mark options={draw=white, line width=0.8pt}]
+  coordinates {(2000,0.19) (4000,0.34) (8000,0.87) (16000,1.44) (32000,3.07)}
+  node[pos=1, anchor=south east, font=\footnotesize, text=black, yshift=4pt]
+    {\texttt{x in set}: slope $\approx 1$};
+\end{loglogaxis}
+\end{tikzpicture}
+\caption{Deduplication time from the timing study (author's laptop). On
+log--log axes the quadratic list version rises two decades for every
+decade of $n$, the linear set version one. The numbers are in the table
+above.}
+\label{fig:l14-growth}
+\end{figure}
+
+The queue columns show the same contrast, less cleanly. The deque
+roughly doubles at each step. \texttt{pop(0)} grows faster than doubling
+(ratios of 2.2, 3.4 and 3.1): each shift is a single fast block move in
+memory, so at small sizes the quadratic term does not yet dominate the
+fixed costs. Then the last step jumped by a factor of eleven. The most likely cause is the memory
+hierarchy: the array of 320,000 references (about 2.5~MB) no longer fits in
+the processor's fastest caches, so every shift also pays for slower memory.
+This was not measured directly; treat it as a hypothesis you could test by
+timing more sizes between 160,000 and 320,000. Big-O describes growth;
+hardware still decides the constants.
+
+\begin{checkpoint}
+Write \texttt{RESULTS.md} with your own table, the doubling ratios
+computed from it, your machine and Python version, and three sentences of
+interpretation. Your milliseconds will differ from the book's; your ratios
+should not differ much. If a ratio is far off, run again: a background
+program probably interfered with one measurement.
+\end{checkpoint}
+
+\labstep{Commit, merge and push}
+\begin{shellcode}[PowerShell or bash]
+git add loglens .gitignore
+git commit -m "Add loglens streaming analyser and timing study"
+git switch main
+git merge feature/loglens
+git push
+\end{shellcode}
+
+\subsubsection*{The Complete Program}
+\begin{lstlisting}
+"""loglens: summarise an agent application log.
+
+Usage:
+    python loglens.py LOGFILE [--top N] [--window N]
+
+Exit codes:
+    0  summary printed
+    1  the log file could not be read
+    2  invalid command-line usage (reported by argparse)
+"""
+
+import argparse
+import math
+import sys
+from collections import Counter, defaultdict, deque
+from collections.abc import Iterable, Iterator
+
+EXIT_OK = 0
+EXIT_READ_ERROR = 1
+LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+
+
+def parse_line(line: str) -> dict | None:
+    """Turn one log line into a record, or None if it is malformed."""
+    parts = line.rstrip("\n").split(" ", 5)
+    if len(parts) != 6 or parts[1] not in LEVELS:
+        return None
+    ts, level, component, user, latency, msg = parts
+    if not (user.startswith("user=") and latency.startswith("latency_ms=")
+            and msg.startswith("msg=")):
+        return None
+    try:
+        latency_ms = int(latency.removeprefix("latency_ms="))
+    except ValueError:
+        return None
+    return {
+        "ts": ts,
+        "level": level,
+        "component": component,
+        "user": user.removeprefix("user="),
+        "latency_ms": latency_ms,
+        "msg": msg.removeprefix("msg="),
+    }
+
+
+def records(lines: Iterable[str], counts: Counter) -> Iterator[dict]:
+    """Yield parsed records lazily; count malformed lines in counts."""
+    for line in lines:
+        record = parse_line(line)
+        if record is None:
+            counts["malformed"] += 1
+            continue
+        yield record
+
+
+def percentile(values: list[int], p: float) -> int:
+    """Nearest-rank percentile: the smallest value >= p% of the data."""
+    ordered = sorted(values)
+    rank = math.ceil(p / 100 * len(ordered))
+    return ordered[max(rank, 1) - 1]
+
+
+def summarise(stream: Iterable[dict], window: int) -> dict:
+    levels: Counter = Counter()
+    errors: Counter = Counter()
+    latencies: defaultdict[str, list[int]] = defaultdict(list)
+    users: set[str] = set()
+    recent_errors: deque = deque(maxlen=window)
+
+    for record in stream:
+        levels[record["level"]] += 1
+        latencies[record["component"]].append(record["latency_ms"])
+        users.add(record["user"])
+        match record:
+            case {"level": "ERROR", "msg": msg}:
+                errors[msg] += 1
+                recent_errors.append(record)
+            case _:
+                pass
+
+    return {
+        "levels": levels,
+        "errors": errors,
+        "latencies": latencies,
+        "users": users,
+        "recent_errors": recent_errors,
+    }
+
+
+def report(summary: dict, counts: Counter, top: int) -> list[str]:
+    total = sum(summary["levels"].values())
+    lines = [f"records        : {total}",
+             f"malformed      : {counts['malformed']}",
+             f"distinct users : {len(summary['users'])}",
+             "levels         : " + ", ".join(
+                 f"{lvl}={summary['levels'][lvl]}" for lvl in LEVELS)]
+    lines.append(f"top {top} errors:")
+    for msg, n in summary["errors"].most_common(top):
+        lines.append(f"  {n:>6}  {msg}")
+    lines.append("p95 latency by component (ms):")
+    for component in sorted(summary["latencies"]):
+        values = summary["latencies"][component]
+        lines.append(f"  {component:<12} {percentile(values, 95):>5}")
+    lines.append(f"last {len(summary['recent_errors'])} errors:")
+    for record in summary["recent_errors"]:
+        lines.append(f"  {record['ts']} {record['component']}: {record['msg']}")
+    return lines
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="loglens",
+                                     description="Summarise an agent log.")
+    parser.add_argument("logfile")
+    parser.add_argument("--top", type=int, default=5)
+    parser.add_argument("--window", type=int, default=3)
+    args = parser.parse_args(argv)
+
+    counts: Counter = Counter()
+    try:
+        with open(args.logfile, encoding="utf-8") as handle:
+            summary = summarise(records(handle, counts), args.window)
+    except OSError as exc:
+        print(f"error: cannot read {args.logfile}: {exc.strerror}",
+              file=sys.stderr)
+        return EXIT_READ_ERROR
+
+    for line in report(summary, counts, args.top):
+        print(line)
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+\end{lstlisting}
+
+\subsubsection*{Troubleshooting}
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.2cm}
+    >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Symptom} & \textbf{Likely cause} & \textbf{Fix}\\
+\midrule
+Your first log lines differ from the book's & Edited generator, or a different Python major version & Copy \texttt{gen\_logs.py} exactly; small differences across versions are possible\\
+\texttt{SyntaxError} at \texttt{match} & Python older than 3.10 & Use Python 3.11+ (Lesson~1.1's \texttt{sysprobe} checks this)\\
+Counts are all zero & The generator was consumed earlier (exhausted iterator) & Create the stream once and consume it once\\
+\texttt{malformed} is 200000 & Lines were split on the wrong separator or the file has CRLF & Check \texttt{split(" ", 5)} and \texttt{rstrip("\textbackslash n")}; regenerate with the given \texttt{newline="\textbackslash n"}\\
+\texttt{AttributeError: removeprefix} & Python older than 3.9 & Upgrade\\
+Timing study takes far longer than two minutes & Slower machine & Remove the 32000 size; the ratios remain visible\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsubsection*{Stretch Challenges}
+\begin{enumerate}
+  \item \textbf{Slow-request rule.} Add a \texttt{--slow MS} option and a
+        \texttt{match} case with a guard that counts records whose latency
+        exceeds the threshold, per component. Where in the case order must
+        it go, and why?
+  \item \textbf{Bounded memory for percentiles.} The latency lists grow with
+        the file, so \texttt{loglens} is not yet constant-memory. Replace
+        them with a histogram (a \texttt{Counter} of latencies rounded to
+        10~ms) and compute the 95th percentile from the histogram. Measure
+        peak memory before and after, and state the accuracy you gave up.
+  \item \textbf{Binary search.} Using \texttt{bisect}, write a function that
+        returns all records between two timestamps from a list sorted by
+        time in $O(\log n + k)$ for $k$ results. Explain why ISO-8601
+        timestamps of fixed width can be compared as strings.
+\end{enumerate}
+
+% ---------------------------------------------------------------------
+\subsection{Architecture and Communication Studio}
+\label{ssec:l14-studio}
+
+\begin{studio}{a complexity code review}
+A teammate submits this function for an agent that retrieves documents in
+batches and processes each new one exactly once:
+\begin{lstlisting}
+def process_all(batches):
+    seen = []
+    queue = []
+    for batch in batches:
+        for doc_id in batch:
+            if doc_id not in seen:
+                seen.append(doc_id)
+                queue.append(doc_id)
+    while queue:
+        handle(queue.pop(0))
+\end{lstlisting}
+Write a review of at most 150 words: the complexity of the function as
+written, in terms of the number of documents $n$, the two lines responsible,
+the corrected version, its complexity, and evidence from your timing study.
+Keep the tone of a colleague: name the strength of the code (it is correct
+and readable) before the problem.
+\end{studio}
+
+\begin{studio}{a data-structure decision}
+Write ADR-002, \emph{Bounded window of recent conversation turns}. Compare
+three options for keeping the last $N$ turns an agent shows to the model:
+a list trimmed with \texttt{turns = turns[-N:]} after each append, a list
+with \texttt{pop(0)}, and \texttt{deque(maxlen=N)}. Give the cost of each
+per new turn, a consequence of each for code that also needs to index or
+slice the window, and your decision. Then name the limitation that all
+three share, which Month~2 will address: a window of $N$ \emph{turns} is
+not a window of $N$ \emph{tokens} (Lesson~1.3).
+\end{studio}
+
+\begin{studio}{the two-minute explanation}
+A product manager reports: ``The deduplication step was instant in the
+demo with 2,000 documents, but it times out in production with 30,000. Did
+the server get slower?'' Using only your timing-study table, explain in two
+minutes, without the words ``Big-O'', why the step became about 350 times
+slower when the data became 16 times larger, why the fix is a one-line
+change, and how you will prevent a repeat (a test at production size).
+Assess yourself with the rubric from Lesson~1.1.
+\end{studio}
+
+% ---------------------------------------------------------------------
+\subsection{Lesson Summary}
+\begin{itemize}
+  \item \texttt{match} routes values by their \emph{shape}, binding parts
+        and rejecting the rest; it is the natural way to validate and
+        dispatch structured tool calls.
+  \item \texttt{for} drives the iteration protocol (\texttt{iter},
+        \texttt{next}, \texttt{StopIteration}). Generators are lazy and
+        single-use; chained, they process data larger than memory in
+        constant memory.
+  \item Big-O describes how cost \emph{grows}. Doubling the input doubles
+        a linear cost and quadruples a quadratic one; accidental $O(n^2)$
+        usually comes from an $O(n)$ list operation inside a loop.
+  \item Lists are dynamic arrays: $O(1)$ index and append, $O(n)$ search and
+        front operations. Dicts and sets are hash tables: $O(1)$ average
+        lookup, insertion-ordered dicts, randomised string hashes.
+  \item Use \texttt{set} for membership, \texttt{dict} for lookup,
+        \texttt{Counter} for counting, \texttt{defaultdict} for grouping
+        and \texttt{deque} for queues and windows.
+  \item Measure with \texttt{perf\_counter}, repeat, take the minimum,
+        verify equal results first, and read the ratios.
+\end{itemize}
+
+\subsection{Self-Check}
+\begin{enumerate}[label=\textbf{S\arabic*.}]
+  \item In the \texttt{route} function, why must the case
+        \texttt{\{"tool": str(name)\}} come after the search and email
+        cases?
+  \item A function builds \texttt{gen = (r for r in rows if r.ok)}, prints
+        \texttt{sum(1 for \_ in gen)}, and then loops over \texttt{gen}.
+        What does the loop do, and why?
+  \item State the average cost of \texttt{x in data} when \texttt{data} is
+        a list, a set and a dict, and explain the difference.
+  \item Why is appending to a list $O(1)$ amortised even though some
+        appends copy the whole array?
+  \item Why does Python randomise the hashes of strings, and what must you
+        therefore never do with \texttt{hash()} of a string?
+  \item A timing table shows 10, 21, 39 and 83 ms for doubling sizes. What
+        is the likely complexity?
+  \item Why did \texttt{readlines()} on a 14~MB file need about 23~MB of
+        memory?
+  \item Which structure keeps the last 50 events with $O(1)$ cost per new
+        event, and how?
+\end{enumerate}
+
+\subsubsection*{Answers}
+\begin{enumerate}[label=\textbf{S\arabic*.}]
+  \item Cases are tried in order and that case matches \emph{any} dict
+        with a string \texttt{"tool"}; placed first, it would capture valid
+        search and email calls too.
+  \item Nothing: the generator was exhausted by the \texttt{sum}. Iterators
+        are single-use; restructure to one pass or materialise a list.
+  \item List $O(n)$: a scan comparing each element. Set and dict $O(1)$ on
+        average: the hash selects the slot directly.
+  \item Capacity grows by a constant factor, so copies happen rarely enough
+        that the total copying over $n$ appends is proportional to $n$.
+  \item To defeat hash-flooding attacks in which chosen keys all collide.
+        Never persist it or use it to coordinate processes; it differs in
+        every process.
+  \item Linear, $O(n)$: each doubling roughly doubles the time.
+  \item Each line becomes a separate \texttt{str} object with its own header,
+        and the list holds a reference to each, so the total exceeds the
+        raw bytes of the file.
+  \item \texttt{deque(maxlen=50)}: \texttt{append} adds at the right and
+        discards from the left automatically when full, both in $O(1)$.
+\end{enumerate}
+
+\subsection{Deliverables for Today}
+\begin{itemize}
+  \item \texttt{loglens/} with \texttt{gen\_logs.py},
+        \texttt{loglens.py}, \texttt{memory\_study.py},
+        \texttt{timing\_study.py} and \texttt{RESULTS.md}, merged into
+        \texttt{main} and pushed; \texttt{app.log} ignored.
+  \item The complexity review and ADR-002 under \texttt{docs/}, and your
+        two-minute explanation with a self-assessment.
+\end{itemize}
+
+\subsection{Further Reading}
+\begin{itemize}
+  \item Cormen, Leiserson, Rivest and Stein~\cite{cormen2022clrs}:
+        chapter 3 (growth of functions), chapter 11 (hash tables) and
+        chapter 16 (amortised analysis).
+  \item Crosby and Wallach~\cite{crosby2003algorithmic}, on algorithmic
+        complexity attacks.
+  \item Munro and Wild~\cite{munro2018powersort}, on the merge policy in
+        today's Python sort.
+  \item PEP 636, the structural pattern-matching tutorial~\cite{pep636}.
+  \item The Python wiki's \emph{TimeComplexity}
+        page~\cite{pywiki_timecomplexity}.
+\end{itemize}

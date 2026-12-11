@@ -1,0 +1,741 @@
+% Week 1 assessments: quizzes, answer key, defense questionnaire,
+% reinforcement projects and bibliography. Every item tests content from
+% Lessons 1.1-1.6; every code-output answer was confirmed by running the
+% code with CPython 3.13.10 on Windows 11.
+\resetweeknumbering
+\section{Quizzes}
+Answer without running anything first; then run the code questions and
+explain any difference between your prediction and the result, as in
+Lesson~1.3's predict--observe--explain protocol. The lesson that covers each
+question is given in brackets.
+
+\subsection{Low Complexity (syntax, core concepts, definitions)}
+\begin{quiz}
+\item {[1.1]} In PowerShell, which variable holds the exit code of the last
+  \emph{native} program you ran, such as \texttt{python}?
+  \begin{enumerate}[label=(\alph*),nosep]
+    \item \texttt{\$?}
+    \item \texttt{\$LASTEXITCODE}
+    \item \texttt{\%ERRORLEVEL\%}
+    \item \texttt{\$Error[0]}
+  \end{enumerate}
+\item {[1.1]} A command-line tool cannot open its input file. To which
+  stream should it write the error message, and what kind of exit code
+  should it return?
+\item {[1.2]} Which kind of Git object stores the \emph{content} of a file?
+  \begin{enumerate}[label=(\alph*),nosep]
+    \item commit
+    \item tree
+    \item blob
+    \item ref
+  \end{enumerate}
+\item {[1.2]} What does \texttt{git add notes.txt} do?
+  \begin{enumerate}[label=(\alph*),nosep]
+    \item Creates a commit containing \texttt{notes.txt}
+    \item Uploads \texttt{notes.txt} to the remote repository
+    \item Records the current content of \texttt{notes.txt} in the staging area
+    \item Tells Git to ignore \texttt{notes.txt}
+  \end{enumerate}
+\item {[1.3]} What does this print?
+\begin{lstlisting}
+a = [1, 2]
+b = a
+b.append(3)
+print(a)
+\end{lstlisting}
+\item {[1.3]} What do \texttt{len("café")} and
+  \texttt{len("café".encode("utf-8"))} return, and what does each count?
+\item {[1.4]} What is the average cost of \texttt{x in data} when
+  \texttt{data} is a \texttt{list} of $n$ items, and when it is a
+  \texttt{set}?
+  \begin{enumerate}[label=(\alph*),nosep]
+    \item $O(1)$ and $O(1)$
+    \item $O(n)$ and $O(1)$
+    \item $O(\log n)$ and $O(1)$
+    \item $O(n)$ and $O(\log n)$
+  \end{enumerate}
+\item {[1.4]} What does \texttt{list(zip("ab", [1, 2, 3]))} return, and
+  how do you make a length mismatch raise an error instead?
+\item {[1.5]} Which two built-in exceptions are \emph{not} caught by
+  \texttt{except Exception:}, and why?
+\item {[1.5]} In a project with a virtual environment, which folder is
+  never committed to Git, and which file is committed so that others can
+  recreate it?
+\end{quiz}
+
+\subsection{Medium Complexity (debugging, integration, edge cases)}
+\begin{quiz}
+\item {[1.1]} \texttt{tool.py} is shown below. After
+  \texttt{python tool.py > out.txt}, what appears on the screen and what is
+  in \texttt{out.txt}?
+\begin{lstlisting}
+import sys
+print("result: 42")
+print("warning: cache miss", file=sys.stderr)
+\end{lstlisting}
+\item {[1.2]} You ran \texttt{git reset --hard HEAD\textasciitilde2} on your
+  own branch and realise that one of the two discarded commits was needed.
+  How do you get it back, and why is that possible?
+\item {[1.3]} Why does \texttt{round(2.675, 2)} return \texttt{2.67}, not
+  \texttt{2.68}? How would you get \texttt{2.68}?
+\item {[1.3]} What does this print, and why?
+\begin{lstlisting}
+import copy
+state = {"history": ["hi"]}
+snap = copy.copy(state)
+snap["history"].append("bye")
+print(state)
+\end{lstlisting}
+\item {[1.4]} What does this print, and why?
+\begin{lstlisting}
+ok = (n for n in [3, 0, 5] if n)
+print(sum(1 for _ in ok), list(ok))
+\end{lstlisting}
+\item {[1.4]} What does \texttt{kind(\{"tool": "search", "query": "q"\})}
+  return? Fix the function so that search calls are recognised.
+\begin{lstlisting}
+def kind(x):
+    match x:
+        case {"tool": str()}:
+            return "tool call"
+        case {"tool": "search", "query": str()}:
+            return "search"
+        case _:
+            return "other"
+\end{lstlisting}
+\item {[1.4]} A function takes 0.4~s for 8,000 items and 1.6~s for 16,000.
+  What is its likely complexity, and roughly how long will it take for
+  32,000 items?
+\item {[1.5]} What happens when \texttt{add(1)} is called, and how do you
+  fix it without using a global variable?
+\begin{lstlisting}
+total = 0
+
+def add(x):
+    total += x
+    return total
+\end{lstlisting}
+\item {[1.5]} What does this print, in which order?
+\begin{lstlisting}
+def f():
+    try:
+        return "try"
+    finally:
+        print("finally")
+
+print(f())
+\end{lstlisting}
+\item {[1.6]} Using Lesson~1.6's \texttt{week1.agent\_loop}, what are the
+  stop reason, \texttt{steps[0].ok}, \texttt{steps[0].observation} and the
+  answer of this run?
+\begin{lstlisting}
+run_agent(scripted([ToolCall("calculate", {"op": "div", "a": 1, "b": 0}),
+                    Finish("x")]), default_registry())
+\end{lstlisting}
+\end{quiz}
+
+\subsection{Advanced Complexity (system design, failure modes, optimization)}
+\begin{quiz}
+\item {[1.4]} A teammate shards conversation records across four database
+  servers with \texttt{hash(user\_id) \% 4}. After a restart, users'
+  histories seem to vanish. Explain the cause, and give a correct
+  replacement.
+\item {[1.3, 1.1]} A script that prints emoji works in your terminal but
+  fails in CI, and when an agent runs it as a tool, with
+  \texttt{UnicodeEncodeError: 'charmap' codec can't encode}. Explain why
+  the environment changes the outcome, and give two fixes at different
+  levels.
+\item {[1.2]} You amend a commit without changing any file, and its hash
+  changes. Explain why, and what this implies for amending or rebasing
+  commits that a teammate has already pulled.
+\item {[1.3]} Design the representation and rounding policy for an agent
+  platform's cost ledger that records millions of model calls priced in
+  fractions of a cent. Justify the type, say where rounding may happen, and
+  name the failure your design prevents.
+\item {[1.4]} \texttt{loglens} streams its input, yet on a 50~GB log its
+  memory still grows. Which structure grows, why, and how would you make
+  memory constant? What do you give up?
+\item {[1.4, 1.3]} An agent keeps the last 20 conversation turns in a
+  \texttt{deque(maxlen=20)}. Users report that long pasted documents cause
+  the model's context limit to be exceeded. Explain the flaw in the design
+  and outline a better one.
+\item {[1.6]} Why does Lesson~1.6's executor check arguments with
+  \texttt{inspect.signature(...).bind} before calling a tool, instead of
+  calling it and catching \texttt{TypeError}? Describe the failure the
+  simpler design would cause.
+\item {[1.6]} The repeated-action guard stopped the reasonable task
+  ``add 1m and 1m''. Propose two alternative designs, and state for each
+  what it costs and what it still protects against.
+\item {[1.5]} All of a module's lines are executed by the tests (100\% line
+  coverage), yet a planted bug goes unnoticed. Explain how that is
+  possible, using Lesson~1.5's \texttt{1h0m5s} case, and describe how
+  mutation testing exposes it.
+\item {[1.5, 1.6]} Design the error taxonomy for a \texttt{get\_weather}
+  tool that calls a remote service. Name the exception classes, and specify
+  how the agent loop responds to each: observation, retry, or propagate.
+\end{quiz}
+
+% =====================================================================
+\section{Answer Key}
+\resetweeknumbering
+\begin{answerkey}
+% ----- Low -----
+\item \textbf{(b)} \texttt{\$LASTEXITCODE}. \texttt{\$?} is only a
+  true/false success flag, \texttt{\%ERRORLEVEL\%} belongs to
+  \texttt{cmd.exe}, and \texttt{\$Error} holds PowerShell error records.
+\item To \textbf{stderr}, so that it is not mixed into data on stdout that
+  may be redirected or piped; and a \textbf{non-zero} exit code (1 for
+  ``the check or operation failed'' in this week's contracts; 2 is reserved
+  for invalid usage).
+\item \textbf{(c)} blob. A tree maps names to blobs and subtrees; a commit
+  points to one tree plus parents and metadata.
+\item \textbf{(c)}. \texttt{git add} copies the file's current content into
+  the index; \texttt{git commit} then records the staged snapshot.
+\item \texttt{[1, 2, 3]}. \texttt{b = a} binds a second name to the same
+  list object; \texttt{append} mutates that one object.
+\item \texttt{4} and \texttt{5}. The first counts code points; the second
+  counts bytes, and \texttt{é} needs two bytes in UTF-8.
+\item \textbf{(b)}. A list is scanned element by element; a set uses the
+  hash to go directly to a slot.
+\item \texttt{[('a', 1), ('b', 2)]}: \texttt{zip} stops silently at the
+  shortest input. Pass \texttt{strict=True} to raise \texttt{ValueError}.
+\item \texttt{KeyboardInterrupt} and \texttt{SystemExit}. They derive from
+  \texttt{BaseException}, not \texttt{Exception}, so that program-error
+  handlers cannot stop the user or \texttt{sys.exit} from ending the
+  program.
+\item \texttt{.venv/} is never committed (absolute paths, platform-specific
+  binaries, rebuildable); \texttt{requirements.txt} with pinned versions
+  (and \texttt{pyproject.toml}) is committed.
+% ----- Medium -----
+\item The screen shows \texttt{warning: cache miss} (stderr is not
+  redirected); \texttt{out.txt} contains \texttt{result: 42}. This is why
+  diagnostics belong on stderr: they stay visible while data is captured.
+\item Run \texttt{git reflog}, find the hash of the commit before the
+  reset, and \texttt{git reset --hard <hash>} (or create a branch at it).
+  It works because the reset only moved a ref; the commit objects stay in
+  the object database, and the reflog remembers where \texttt{HEAD} was.
+\item The literal \texttt{2.675} is stored as the nearest binary64 value,
+  which is slightly \emph{below} 2.675, so rounding to two places correctly
+  gives 2.67. Use \texttt{Decimal("2.675").quantize(Decimal("0.01"),
+  rounding=ROUND\_HALF\_UP)}, starting from a string, to get 2.68.
+\item \texttt{\{'history': ['hi', 'bye']\}}. \texttt{copy.copy} is
+  shallow: the new dict shares the same inner list. Use
+  \texttt{copy.deepcopy} or immutable structures.
+\item \texttt{2 []}. The generator yields 3 and 5 (0 is filtered out) and
+  is exhausted by \texttt{sum}; iterators are single-use, so \texttt{list}
+  gets nothing.
+\item \texttt{"tool call"}. Cases are tried in order and the first matches
+  any dict with a string \texttt{"tool"}. Move the specific search case
+  above the general one.
+\item Doubling $n$ multiplied the time by 4, so it is likely $O(n^2)$; about
+  $1.6 \times 4 = 6.4$~s for 32,000. Confirm with more sizes before
+  trusting the prediction.
+\item \texttt{UnboundLocalError: cannot access local variable 'total' where
+  it is not associated with a value}. Assignment makes \texttt{total} local
+  to the whole function. Pass the running total in and return the new one
+  (\texttt{def add(total, x): return total + x}), or keep it in a closure
+  or object.
+\item \texttt{finally} first, then \texttt{try}. The \texttt{return} value
+  is computed, \texttt{finally} runs before the function actually returns,
+  and then the caller prints the value.
+\item Stop reason \texttt{StopReason.FINISHED}, \texttt{ok} is
+  \texttt{False}, the observation is \texttt{error: division by zero}, and
+  the answer is \texttt{x}. The tool's \texttt{ToolArgumentError} became an
+  observation and the scripted plan went on to finish.
+% ----- Advanced -----
+\item String hashes are randomised per process (a defence against
+  hash-flooding attacks), so \texttt{hash(user\_id)} differs after each
+  restart and records are looked for on the wrong server. Use a stable
+  hash of the bytes, such as
+  \texttt{int(hashlib.sha256(user\_id.encode()).hexdigest(), 16) \% 4},
+  and prefer consistent hashing so that adding a server moves only a
+  fraction of the keys.
+\item When stdout is a terminal, Python can write Unicode to the console;
+  when it is redirected to a file or pipe (CI, a subprocess), it encodes
+  with the locale's default, \texttt{cp1252} on this Windows machine, which
+  has no emoji. The environment decides: in Lesson~1.3 the same script
+  survived in a PowerShell session that set \texttt{PYTHONIOENCODING}.
+  Fixes: in the code, reconfigure the stream
+  (\texttt{sys.stdout.reconfigure(encoding="utf-8")}) or write bytes
+  deliberately; in the environment, run with \texttt{-X utf8} or
+  \texttt{PYTHONUTF8=1} (UTF-8 Mode, the default from Python 3.15 under
+  PEP 686). The best answer also adds a test that runs the tool with
+  redirected output.
+\item A commit's hash covers its tree \emph{and} its metadata, including
+  the committer date; amending creates a new commit object with a new date,
+  hence a new hash, even with an identical tree (Lesson~1.2 reproduced
+  this). Rewriting commits others have pulled gives them a divergent
+  history; only rewrite unpublished commits, and use \texttt{git revert}
+  for published ones.
+\item Store amounts as \texttt{Decimal} (or integers of a small unit such
+  as micro-dollars), built from strings, never from floats. Keep full
+  precision in the ledger; round only at defined boundaries (invoices,
+  displays) with an explicit quantum and rounding mode documented in an
+  ADR. This prevents the cumulative drift Lesson~1.3 measured
+  (\texttt{100.00000000219612} instead of 100 after a million additions)
+  and makes totals reproducible across machines.
+\item The per-component latency lists keep every value for the percentile,
+  so memory grows linearly with the file. Replace them with a fixed-size
+  histogram (a \texttt{Counter} of latencies rounded to buckets) or a
+  streaming quantile sketch. You give up exact percentiles for a bounded,
+  documented error.
+\item The window counts \emph{turns}, but the model's limit is in
+  \emph{tokens}, and one turn can hold a whole document. Budget by tokens:
+  measure each message with the model's tokenizer, keep the system prompt
+  and recent turns within a token budget, and summarise or truncate older or
+  oversized content. This is context engineering (Week~8).
+\item Catching \texttt{TypeError} around the call would also catch a
+  \texttt{TypeError} raised by a \emph{bug inside the tool}, and report it
+  to the model as ``bad arguments''. The model would then retry with
+  different arguments forever, while the bug stayed hidden. \texttt{bind}
+  checks only the call against the parameter list, without running the
+  tool.
+\item (1) Cache: return the earlier observation for an identical call and
+  stop only after $k$ repeats; this costs a little memory and still bounds
+  loops, but assumes tools are deterministic (wrong for a clock or a
+  search). (2) Detect lack of progress instead: stop when the last $k$
+  steps produced no new observation; this allows legitimate repeats but
+  needs a definition of ``new''. Either way, the step budget remains as the
+  final guarantee.
+\item Coverage records which lines ran, not whether the assertions would
+  notice a wrong result. With \texttt{"m": 6} the line computing minutes
+  still runs for \texttt{1h0m5s}, but zero minutes times any factor is
+  zero, so the assertion passes. Mutation testing changes the code
+  automatically (constants, operators) and reports mutants that no test
+  kills, which points to missing or weak cases such as \texttt{2m}.
+\item \texttt{WeatherError(ToolError)} as the base;
+  \texttt{WeatherArgumentError} (unknown city, bad date) becomes an
+  observation so the model can correct the call;
+  \texttt{WeatherTimeoutError} and \texttt{WeatherRateLimitError} are
+  transient, retried by the loop with backoff and a retry limit, then
+  reported as an observation; anything else (a parsing bug, a
+  \texttt{KeyError}) propagates and fails loudly, and is logged. Messages
+  are specific and actionable for the model.
+\end{answerkey}
+
+% =====================================================================
+\section{Architecture Defense Questionnaire}
+\resetweeknumbering
+Answer in writing (half a page each), then defend two answers aloud to a
+partner who plays a sceptical senior engineer. Each question lists what a
+strong answer covers.
+
+\subsection{Low Complexity}
+\begin{defense}
+\item Why does \texttt{sysprobe} return its exit code from
+  \texttt{main(argv)} instead of calling \texttt{sys.exit} deep inside the
+  code? \emph{Strong answer covers:} the exit code as a contract for
+  shells, CI and agents; testability (Lesson~1.5 called \texttt{main}
+  directly); one exit point.
+\item Why do we commit on short-lived feature branches and merge into
+  \texttt{main}, even when working alone? \emph{Strong answer covers:} a
+  \texttt{main} that always passes its tests; reviewable units of work;
+  easy abandonment of experiments; the habit needed in teams.
+\item Why must a tool never print the values of secrets, and how is that
+  promise enforced in this week's project? \emph{Strong answer covers:}
+  logs and traces are copied widely; agents feed tool output to models;
+  \texttt{test\_secret\_values\_are\_never\_printed}; environment
+  variables instead of files in Git.
+\item Why is \texttt{.venv} excluded from Git while
+  \texttt{requirements.txt} is committed? \emph{Strong answer covers:}
+  absolute paths and platform binaries; rebuildability; pinned versions for
+  reproducibility; the \texttt{colorama} cross-platform caveat.
+\end{defense}
+
+\subsection{Medium Complexity}
+\begin{defense}
+\item Defend ADR-002's choice of a data structure for the conversation
+  window against a colleague who prefers \texttt{turns = turns[-N:]}.
+  \emph{Strong answer covers:} cost per new turn; memory churn from
+  slicing; \texttt{deque(maxlen)} semantics; indexing trade-offs; the shared
+  turns-versus-tokens limitation.
+\item Defend streaming in \texttt{loglens} to someone who says ``just read
+  the file, memory is cheap''. \emph{Strong answer covers:} the measured
+  23,565 KiB versus 26 KiB; files larger than memory; containers with
+  memory limits; what still grows and how to bound it.
+\item Your error hierarchy distinguishes \texttt{ToolArgumentError} from
+  other exceptions. A reviewer says one generic \texttt{Exception} is
+  simpler. Respond. \emph{Strong answer covers:} different reactions need
+  distinguishable errors; observations versus propagation; chaining with
+  \texttt{from}; actionable messages for models.
+\item Justify ADR-001's numeric type for the cost ledger to a finance
+  stakeholder who wants ``just round at the end''. \emph{Strong answer
+  covers:} measured float drift; where rounding is allowed;
+  reproducibility and audit; performance cost of \texttt{Decimal} and why
+  it is acceptable here.
+\end{defense}
+
+\subsection{Advanced Complexity}
+\begin{defense}
+\item Defend ADR-000's separation of policy and executor against an
+  engineer who wants the policy to call tools directly ``to keep it
+  simple''. \emph{Strong answer covers:} untrusted policies (models);
+  guards in one tested place; swapping the policy in Week~4 without
+  touching guarantees; audit trail; the cost of an extra layer.
+\item A product owner wants \texttt{max\_steps} raised to 100 ``so the
+  agent never gives up''. Argue for a decision process instead of a number.
+  \emph{Strong answer covers:} cost and latency per step; runaway risk;
+  measuring the step distribution of real tasks; stop reasons as signals;
+  time and cost budgets in addition to steps.
+\item Defend the choice to let bugs inside tools crash the run instead of
+  reporting them to the model. \emph{Strong answer covers:} hidden bugs and
+  misleading observations; models retrying the impossible; loud failure,
+  logs and alerts; the exceptions that \emph{should} be observations.
+\item The repeated-action guard produced a false positive in your demo.
+  Defend keeping it in Week~1 anyway, and say when you would supersede
+  ADR-000. \emph{Strong answer covers:} false positives versus runaway
+  cost; deterministic tools today; evidence that would trigger a change;
+  writing a superseding ADR rather than editing history.
+\item Explain to a reviewer why the Week~1 project's tests prove less than
+  ``46 passed'' suggests, and what you would add next. \emph{Strong answer
+  covers:} coverage versus mutation testing; untested platforms (Linux);
+  no type validation of arguments; no tests of real redirected output;
+  the plan for CI.
+\end{defense}
+
+% =====================================================================
+\section{Reinforcement Projects}
+Each project lives in its own folder of the Week~1 repository, is built on
+a feature branch, has its own pytest tests where code is involved, passes
+\texttt{mypy}, and is merged only when green. Example identities use
+\texttt{example.com} addresses; no project may read or store real
+credentials.
+
+\subsection{Low Complexity}
+
+\begin{project}{Low}{Machine-Readable Environment Report}
+\objective{Extend \texttt{sysprobe} with a \texttt{--json} option that
+prints the same facts as one JSON object, so that other programs (and
+agents) can consume them.}
+\stack{Python 3.11+, \texttt{json}, \texttt{argparse}, pytest
+(\texttt{capsys}, \texttt{monkeypatch}).}
+\acceptance{\begin{itemize}[nosep]
+  \item \texttt{python -m week1.sysprobe --json} prints a single valid JSON
+        object and nothing else on stdout; errors still go to stderr.
+  \item Exit codes are unchanged (0, 1, 2), and are tested.
+  \item Missing variables appear as a list of names; values never appear,
+        tested with a fake secret.
+  \item The text output without \texttt{--json} is byte-for-byte unchanged.
+\end{itemize}}
+\discussion{Which consumers break if you later rename a JSON key, and how
+would you version the output format?}
+\end{project}
+
+\begin{project}{Low}{Git Object Explorer}
+\objective{Write \texttt{gitobj.py}, which computes the blob ID of any file
+exactly as Git does and prints the contents of the current commit's tree,
+using only \texttt{hashlib} and \texttt{subprocess} calls to
+\texttt{git cat-file}.}
+\stack{Python 3.11+, \texttt{hashlib}, \texttt{subprocess}, Git, pytest
+(\texttt{tmp\_path}).}
+\acceptance{\begin{itemize}[nosep]
+  \item For three files, the computed ID equals \texttt{git hash-object}'s
+        output, checked by a test that creates a repository in
+        \texttt{tmp\_path}.
+  \item The tree listing shows mode, type, ID and name for each entry.
+  \item Outside a repository the tool exits with 1 and a message on stderr.
+  \item The README explains, in your words, why the hash of
+        \texttt{hello\textbackslash n} is the same on every machine.
+\end{itemize}}
+\discussion{Why does content addressing make Git's history tamper-evident,
+and what does SHA-1's weakness change about that?}
+\end{project}
+
+\begin{project}{Low}{Unicode Inspector}
+\objective{Build \texttt{uniscope}, a CLI that reports, for each input
+string, its code points with names, its UTF-8 bytes, and its lengths in
+NFC and NFD form.}
+\stack{Python 3.11+, \texttt{unicodedata}, \texttt{argparse}, pytest.}
+\acceptance{\begin{itemize}[nosep]
+  \item For \texttt{café} written precomposed and decomposed, the report
+        shows that they differ before normalisation and are equal after NFC.
+  \item Output is correct when redirected to a file on Windows (tested by
+        running the tool as a subprocess with stdout redirected).
+  \item Invalid UTF-8 read from a file is reported with the byte offset, not
+        a traceback.
+\end{itemize}}
+\discussion{Where in an agent pipeline should text be normalised, and what
+could go wrong if two components normalise differently?}
+\end{project}
+
+\begin{project}{Low}{Streaming Word Frequency}
+\objective{Write \texttt{wordfreq}, which reads text from a file or stdin,
+streams it line by line, and prints the top $N$ words with counts.}
+\stack{Python 3.11+, \texttt{collections.Counter}, generators,
+\texttt{argparse}, pytest.}
+\acceptance{\begin{itemize}[nosep]
+  \item Works on a file larger than 100~MB with peak memory (measured with
+        \texttt{tracemalloc}) independent of file size apart from the
+        vocabulary.
+  \item Case-folding and punctuation stripping are options, each tested.
+  \item Ties are broken alphabetically, so output is deterministic.
+  \item Reading from a pipe works:
+        \texttt{Get-Content a.txt | python -m wordfreq -}.
+\end{itemize}}
+\discussion{The vocabulary still grows with the input. When would you
+accept that, and what would you do if you could not?}
+\end{project}
+
+\begin{project}{Low}{Duration Formatter with Round-Trip Tests}
+\objective{Add \texttt{format\_duration(seconds)} to
+\texttt{week1.tools}, the inverse of \texttt{parse\_duration}
+(5400 to \texttt{"1h30m"}), and prove the two agree.}
+\stack{Python 3.11+, pytest (\texttt{parametrize}).}
+\acceptance{\begin{itemize}[nosep]
+  \item \texttt{parse\_duration(format\_duration(s)) == s} for every
+        \texttt{s} from 0 to 100,000, checked in one test.
+  \item Negative and non-integer inputs raise \texttt{ToolArgumentError}
+        with an actionable message.
+  \item The canonical form omits zero units (\texttt{"1h5s"}), and 0 is
+        \texttt{"0s"}, both documented in the docstring.
+  \item A planted bug in either function makes at least one test fail.
+\end{itemize}}
+\discussion{What does a round-trip property test catch that example-based
+tests miss, and what can it not catch?}
+\end{project}
+
+\subsection{Medium Complexity}
+
+\begin{project}{Medium}{Decimal Cost Ledger}
+\objective{Build \texttt{ledger}, which reads a CSV of model calls (model,
+input tokens, output tokens) and a price table, and reports exact cost per
+model and in total.}
+\stack{Python 3.11+, \texttt{decimal}, \texttt{csv}, \texttt{argparse},
+pytest, mypy.}
+\acceptance{\begin{itemize}[nosep]
+  \item Prices are read as strings into \texttt{Decimal}; no
+        \texttt{float} appears anywhere (checked by a test that searches the
+        source).
+  \item Totals for one million generated rows match a hand-computed
+        expected value exactly.
+  \item Rounding happens only in the report, with the quantum and mode
+        stated in the output header and in an ADR.
+  \item Malformed rows are counted and reported, not fatal; prices in the
+        example table are labelled as examples, not real provider prices.
+\end{itemize}}
+\discussion{Where else in an agent platform does accumulated rounding
+error become a business problem?}
+\end{project}
+
+\begin{project}{Medium}{Constant-Memory \texttt{loglens}}
+\objective{Replace \texttt{loglens}'s per-component latency lists with
+histograms so that memory no longer grows with the log, and quantify the
+accuracy lost.}
+\stack{Python 3.11+, \texttt{collections.Counter}, \texttt{tracemalloc},
+pytest.}
+\acceptance{\begin{itemize}[nosep]
+  \item Peak memory for 200,000 and 2,000,000 lines differs by less than
+        10\%, measured and recorded in \texttt{RESULTS.md}.
+  \item The p95 reported differs from the exact value by at most one bucket
+        width, verified by a test against the exact implementation.
+  \item The bucket width is an option with a documented default.
+\end{itemize}}
+\discussion{How would you explain a one-bucket error in p95 latency to the
+team that sets alert thresholds?}
+\end{project}
+
+\begin{project}{Medium}{Pre-Commit Secret Scanner}
+\objective{Write a scanner, installed as a Git \texttt{pre-commit} hook,
+that blocks commits whose staged changes contain likely secrets.}
+\stack{Python 3.11+, \texttt{subprocess} (\texttt{git diff --cached}),
+\texttt{re}, Git hooks, pytest (\texttt{tmp\_path} repositories).}
+\acceptance{\begin{itemize}[nosep]
+  \item Detects at least three patterns (private-key headers, assignments
+        to names containing \texttt{KEY}, \texttt{TOKEN} or
+        \texttt{SECRET} with long values, and \texttt{.env} files) using
+        clearly fake test values.
+  \item Exits with 1 and names the file and line, but never prints the
+        suspected secret itself.
+  \item An allow-list file suppresses known false positives.
+  \item Tests create throwaway repositories in \texttt{tmp\_path} and
+        commit through the real hook.
+\end{itemize}}
+\discussion{A secret was committed and pushed before the hook existed.
+What must happen first, and why is deleting the file not enough?}
+\end{project}
+
+\begin{project}{Medium}{Retry Helper for Transient Tool Errors}
+\objective{Implement \texttt{with\_retries(func, attempts, base\_delay)}
+that retries only on \texttt{ToolTimeoutError}, with exponential backoff
+and jitter, and test it without real waiting.}
+\stack{Python 3.11+, closures, \texttt{random.Random} with a seed,
+injectable \texttt{sleep}, pytest.}
+\acceptance{\begin{itemize}[nosep]
+  \item A fake tool that fails twice then succeeds returns its result on
+        the third attempt; the recorded delays follow the backoff formula.
+  \item \texttt{ToolArgumentError} and other exceptions are never retried.
+  \item After the last attempt the original exception propagates, chained
+        or annotated with the attempt count via \texttt{add\_note}.
+  \item The full test file runs in under 0.5 seconds.
+\end{itemize}}
+\discussion{Why is retrying a non-idempotent tool (send email, charge a
+card) dangerous, and how would the tool's contract say so?}
+\end{project}
+
+\begin{project}{Medium}{Token-Budgeted Conversation Window}
+\objective{Replace the turn-count window of ADR-002 with a window that
+keeps the most recent messages within a token budget, using a documented
+approximation of token counts.}
+\stack{Python 3.11+, \texttt{collections.deque}, dataclasses, pytest,
+mypy.}
+\acceptance{\begin{itemize}[nosep]
+  \item The system message is always kept; older turns are dropped first.
+  \item A single message larger than the budget is truncated with a marker,
+        never silently dropped.
+  \item The token estimator is a parameter, so a real tokenizer can replace
+        it in Week~4; the default's error on English and non-English samples
+        is measured and documented.
+  \item Adding a message is $O(1)$ amortised, justified in the README.
+\end{itemize}}
+\discussion{Why is a character-based token estimate worse for some
+languages than for English, and what risk does that create?}
+\end{project}
+
+\subsection{Advanced Complexity}
+
+\begin{project}{Advanced}{Recorded Traces and Replay Tests}
+\objective{Make the agent loop write each run as JSON Lines (one line per
+step, one per stop) and build a replay policy that re-runs a recorded
+trace as a regression test.}
+\stack{Python 3.11+, \texttt{json}, dataclasses, \texttt{week1.agent\_loop},
+pytest, mypy.}
+\acceptance{\begin{itemize}[nosep]
+  \item Every run, including failures, produces a valid trace file with a
+        schema version field.
+  \item Replaying a recorded trace against current tools reports the first
+        step whose observation differs, with both values.
+  \item Ten recorded traces from the four Lesson~1.6 scenarios and others
+        run as parametrised tests.
+  \item No secret or environment value can appear in a trace, enforced by a
+        test.
+\end{itemize}}
+\discussion{When a model replaces the policy in Week~4, which parts of a
+replay test remain meaningful, and which become flaky?}
+\end{project}
+
+\begin{project}{Advanced}{Type-Checked Tool Arguments Without Pydantic}
+\objective{Extend the executor so that arguments are checked against the
+tool's type hints before the call, producing model-readable error messages,
+using only \texttt{typing.get\_type\_hints} and \texttt{inspect}.}
+\stack{Python 3.11+, \texttt{inspect}, \texttt{typing}, pytest, mypy.}
+\acceptance{\begin{itemize}[nosep]
+  \item \texttt{calculate(op="add", a="1", b=2)} returns the observation
+        \texttt{error: argument 'a' must be float, got str} without calling
+        the tool.
+  \item \texttt{int} is accepted where \texttt{float} is declared;
+        \texttt{bool} is rejected for \texttt{int} and \texttt{float}, with a
+        test explaining why.
+  \item Unions such as \texttt{str | None} are supported; unsupported hints
+        raise at registration time, not at call time.
+  \item An ADR compares this approach with adopting Pydantic in Week~3.
+\end{itemize}}
+\discussion{Why do validation libraries exist if a hundred lines of
+\texttt{inspect} can do this? Name three cases your version gets wrong.}
+\end{project}
+
+\begin{project}{Advanced}{Complexity Benchmark Harness}
+\objective{Build \texttt{bench}, which times a function at doubling input
+sizes, follows Lesson~1.4's measurement rules, and classifies the growth as
+constant, linear, $n \log n$ or quadratic with a stated confidence.}
+\stack{Python 3.11+, \texttt{time.perf\_counter}, \texttt{statistics},
+pgfplots or matplotlib for the chart, pytest.}
+\acceptance{\begin{itemize}[nosep]
+  \item Correctly classifies \texttt{unique\_with\_list},
+        \texttt{unique\_with\_set}, \texttt{sorted} and a dict lookup on
+        two different machines or Python versions.
+  \item Reports the minimum of repeated runs, the doubling ratios and the
+        machine context with every result.
+  \item Refuses to classify when the ratios are inconsistent, and says why.
+  \item Produces a log--log chart with direct labels.
+\end{itemize}}
+\discussion{Lesson~1.4's \texttt{pop(0)} ratios were 2.2, 3.4, 3.1 and then
+11. What would your classifier say, and is that the right answer?}
+\end{project}
+
+\begin{project}{Advanced}{Fresh-Clone Reproducibility Check}
+\objective{Write a script that clones the Week~1 repository into a
+temporary folder, creates a new virtual environment, installs from
+\texttt{requirements.txt}, runs pytest and mypy, and reports exactly what
+failed, so that ``works on my machine'' is tested automatically.}
+\stack{Python 3.11+, \texttt{subprocess}, \texttt{venv},
+\texttt{tempfile}, Git, pytest.}
+\acceptance{\begin{itemize}[nosep]
+  \item Runs unchanged on Windows and on Linux (tested on both, or on
+        Linux through WSL), choosing \texttt{Scripts} or \texttt{bin}
+        correctly.
+  \item Fails with a clear message, and a distinct exit code, for each
+        stage: clone, environment, install, tests, type check.
+  \item Never touches the developer's own \texttt{.venv}.
+  \item An ADR explains what this script proves and what a CI pipeline
+        (Month~4) will add.
+\end{itemize}}
+\discussion{Which differences between your machine and a fresh clone did the
+script reveal, and which ones can it still not detect?}
+\end{project}
+
+\begin{project}{Advanced}{Crash-Safe Append-Only Event Log}
+\objective{Implement an append-only JSON Lines event log as an agent's
+long-term memory, safe against crashes in the middle of a write, with a
+reader that recovers from a torn final line.}
+\stack{Python 3.11+, \texttt{json}, \texttt{os.fsync}, generators,
+dataclasses, pytest (\texttt{tmp\_path}).}
+\acceptance{\begin{itemize}[nosep]
+  \item Writes are flushed and synced; a test simulates a crash by
+        truncating the file mid-line, and the reader skips the torn line and
+        reports it.
+  \item Reading is streaming and constant-memory; a query by event type
+        over one million events completes without loading the file.
+  \item Events are frozen dataclasses with a schema version; unknown
+        versions are reported, not guessed.
+  \item File encoding is explicit UTF-8 with \texttt{\textbackslash n}
+        line endings on every platform.
+\end{itemize}}
+\discussion{What does this design give up compared with a database, and at
+what point in the course (Week~5) does PostgreSQL become the better
+choice?}
+\end{project}
+
+% =====================================================================
+\section{Bibliography and Resources (Week 1)}
+The foundational sources for each lesson (Goldberg on floating point,
+Merkle on hash trees, Crosby and Wallach on hash flooding, Meyer on
+contracts, Nygard on ADRs, and the others) are cited where they are used
+and listed in the Master Bibliography. The resources below are current
+material from 2025--2026 that extends the week. Items marked \verify\ must
+be checked before publication.
+
+\begin{weekbib}
+  \item Python Software Foundation. \emph{What's New In Python 3.14}.
+        Official documentation, Python 3.14 released October 2025.
+        \url{https://docs.python.org/3/whatsnew/3.14.html}. Accessed
+        December 2026. (The release after the 3.13 used in this book;
+        read the sections on the interpreter and error messages.)
+  \item Cannon, B. \emph{PEP 751 --- A file format to record Python
+        dependencies for installation reproducibility}. Accepted 2025.
+        \url{https://peps.python.org/pep-0751/}. (The standard
+        \texttt{pylock.toml} lock file; background for ADR-003 and the
+        \texttt{colorama} caveat.)
+  \item pytest developers. \emph{pytest Changelog}, releases 9.x
+        (2025--2026). \url{https://docs.pytest.org/en/stable/changelog.html}.
+        Accessed December 2026. \verify\ (confirm the release dates of 9.0
+        and 9.2).
+  \item mypy developers. \emph{mypy Changelog}, releases 1.15--1.19
+        (2025). \url{https://mypy.readthedocs.io/en/stable/changelog.html}.
+        Accessed December 2026. \verify\ (confirm the version range covered).
+  \item Model Context Protocol. \emph{Specification, revision 2025-06-18},
+        section \emph{Server Features: Tools}.
+        \url{https://modelcontextprotocol.io/specification/2025-06-18}.
+        (How tool names, descriptions and input schemas, like those produced
+        by Lesson~1.6's \texttt{describe()}, are exposed to models;
+        orientation for Week~19.)
+  \item OpenAI. \emph{OpenAI Agents SDK} documentation, section
+        \emph{Tools} (function tools). Released March 2025.
+        \url{https://openai.github.io/openai-agents-python/}. Accessed
+        December 2026. (The \texttt{@function\_tool} decorator, compared with
+        Lesson~1.5's registry.)
+  \item Anthropic. \emph{Writing effective tools for agents --- with
+        agents}. Engineering blog, September 2025.
+        \url{https://www.anthropic.com/engineering/writing-tools-for-agents}.
+        \verify\ (Tool descriptions and actionable error messages, as in
+        Lessons~1.5 and~1.6.)
+\end{weekbib}

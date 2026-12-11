@@ -1,0 +1,1308 @@
+% =====================================================================
+% Lesson 1.5 (Friday) -- Functions, Exceptions, Virtual Environments and
+% Testing. All outputs were produced by running the code shown with
+% CPython 3.13.10, pytest 9.2.0 and mypy 1.19.1 on Windows 11. Long
+% scratch paths in tracebacks and reports are replaced with
+% C:\labs\week1-lab, the lab folder used throughout the week.
+% =====================================================================
+\section{Lesson 1.5 (Friday): Functions, Exceptions, Environments and Tests}
+\label{sec:lesson-1-5}
+
+\begin{lessonoutcomes}
+After this lesson you can:
+\begin{enumerate}[label=\arabic*.,nosep]
+  \item Design a function as a contract: parameters (positional-only,
+        keyword-only, defaults, \texttt{*args}, \texttt{**kwargs}), type
+        hints, docstring, return value and the errors it raises.
+  \item Explain scope (LEGB), closures and functions as objects, and use a
+        decorator to build a registry of tools.
+  \item Raise, catch, chain and annotate exceptions; design an exception
+        hierarchy that lets a caller decide what to do next.
+  \item Create, activate and reproduce a virtual environment, and explain
+        how Python knows it is running inside one.
+  \item Write a pytest suite with parametrised cases, expected exceptions,
+        and the \texttt{tmp\_path}, \texttt{capsys} and \texttt{monkeypatch}
+        fixtures, and read a failing test report.
+  \item Use a static type checker to catch a class of bug before the code
+        runs.
+\end{enumerate}
+\end{lessonoutcomes}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}l c X@{}}
+\toprule
+\textbf{Part} & \textbf{Time} & \textbf{Content}\\
+\midrule
+A. Concepts & 60 min & Sections \ref{ssec:l15-functions}--\ref{ssec:l15-testing}\\
+B. Guided lab & 150 min & Section \ref{ssec:l15-lab}: package the week's tools in a virtual environment with a test suite\\
+C. Studio & 30 min & Section \ref{ssec:l15-studio}: error-contract review, ADR-003, two-minute talk\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{whyagents}
+Every tool an agent can call is a Python function, and the model that
+calls it is the least predictable caller you will ever have: it invents
+arguments, misspells operations and asks for the impossible. The function's
+signature is what you will later turn into a JSON schema the model reads;
+its exceptions decide whether the agent loop retries, reports the problem
+to the model, or stops. Tests are how you prove a tool behaves under that
+pressure, and a virtual environment is how you make sure the code that
+passed its tests on your machine is the code that runs in production.
+Tomorrow's tool loop is built directly on today's functions, error
+hierarchy and tests.
+\end{whyagents}
+
+% ---------------------------------------------------------------------
+\subsection{Functions as Contracts}
+\label{ssec:l15-functions}
+
+A function is a named, reusable piece of behaviour; a good function is
+also a \emph{contract} between the person who writes it and everyone who
+calls it.
+
+\begin{definition}{Function contract}
+The \textbf{contract} of a function states what callers must provide
+(\emph{preconditions}: argument names, types and valid values), what it
+guarantees in return (\emph{postconditions}: the result and any side
+effects) and how it reports a violated precondition (the exceptions it
+raises). Bertrand Meyer's \emph{Design by Contract} made these three parts
+explicit~\cite{meyer1992contract}; in Python they live in the signature,
+the type hints, the docstring and the tests.
+\end{definition}
+
+\paragraph{Parameters.} Python's parameter list can say a great deal about
+how a function may be called:
+\begin{lstlisting}
+def call_tool(name, /, *args, timeout_s=30, **kwargs):
+    return f"name={name!r} args={args} timeout_s={timeout_s} kwargs={kwargs}"
+
+
+def search(query: str, *, limit: int = 5) -> str:
+    return f"search({query!r}, limit={limit})"
+
+
+print(call_tool("search", "pgvector", 3, timeout_s=5, lang="en"))
+print(search("agents", limit=2))
+for bad in ('search("agents", 2)', 'call_tool(name="search")'):
+    try:
+        eval(bad)
+    except TypeError as exc:
+        print(f"{bad:<26} -> TypeError: {exc}")
+\end{lstlisting}
+\begin{terminal}
+name='search' args=('pgvector', 3) timeout_s=5 kwargs={'lang': 'en'}
+search('agents', limit=2)
+search("agents", 2)        -> TypeError: search() takes 1 positional argument but 2 were given
+call_tool(name="search")   -> TypeError: call_tool() missing 1 required positional argument: 'name'
+\end{terminal}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}l X@{}}
+\toprule
+\textbf{Syntax} & \textbf{Meaning}\\
+\midrule
+\texttt{name, /} & parameters before \texttt{/} are \emph{positional-only}~\cite{pep570}: callers cannot use the name, so you may rename it later without breaking anyone\\
+\texttt{*args} & collects extra positional arguments into a tuple\\
+\texttt{*, limit} & parameters after a bare \texttt{*} (or after \texttt{*args}) are \emph{keyword-only}~\cite{pep3102}: \texttt{limit=2} must be written out\\
+\texttt{timeout\_s=30} & a default value, used when the argument is omitted\\
+\texttt{**kwargs} & collects extra keyword arguments into a dict\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Keyword-only parameters are the professional default for options: a call
+such as \texttt{search("agents", limit=2)} documents itself, while
+\texttt{search("agents", 2)} makes the reader guess what 2 means. The second
+error is subtler: because \texttt{name} is positional-only,
+\texttt{name="search"} was swept into \texttt{**kwargs} and the real
+\texttt{name} parameter was left empty.
+
+\begin{pitfall}{Mutable default arguments are shared between calls}
+A default value is evaluated \emph{once}, when the \texttt{def} statement
+runs, and stored on the function object. A mutable default is therefore
+shared by every call that uses it, which is Lesson~1.3's aliasing bug in
+disguise:
+\begin{lstlisting}
+def add_message(text, history=[]):          # BUG: one list shared by every call
+    history.append(text)
+    return history
+
+
+print(add_message("hi from Ada"))
+print(add_message("hi from Alan"))           # a brand-new conversation?
+print(add_message.__defaults__)
+
+
+def add_message_fixed(text, history=None):
+    if history is None:
+        history = []                         # a new list on every call
+    history.append(text)
+    return history
+
+
+print(add_message_fixed("hi from Ada"))
+print(add_message_fixed("hi from Alan"))
+\end{lstlisting}
+\begin{terminal}
+['hi from Ada']
+['hi from Ada', 'hi from Alan']
+(['hi from Ada', 'hi from Alan'],)
+['hi from Ada']
+['hi from Alan']
+\end{terminal}
+In an agent server this leaks one user's conversation into the next
+user's. Use \texttt{None} as the default and create the object inside.
+\end{pitfall}
+
+\paragraph{Type hints.} Annotations such as \texttt{query: str} and
+\texttt{-> str | None} are not checked when the program runs: Python
+ignores them at run time. They are read by people, by editors, and by
+\emph{static type checkers} such as mypy, which analyse the code without
+running it~\cite{pep484}. Lesson~1.3 promised that a type checker would
+catch the confusion between ``no result'' and ``empty result''; here it is:
+\begin{lstlisting}
+def find_email(directory: dict[str, str], name: str) -> str | None:
+    """Return the address for name, or None if there is no entry."""
+    return directory.get(name)
+
+
+address = find_email({"ada": "ada@example.com"}, "alan")
+print(address.upper())
+\end{lstlisting}
+\begin{shellcode}[PowerShell or bash, with mypy installed (lab Step 2)]
+python hints.py
+python -m mypy hints.py
+\end{shellcode}
+\begin{terminal}
+Traceback (most recent call last):
+  File "C:\labs\week1-lab\hints.py", line 7, in <module>
+    print(address.upper())
+          ^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'upper'
+hints.py:7: error: Item "None" of "str | None" has no attribute "upper"  [union-attr]
+Found 1 error in 1 file (checked 1 source file)
+\end{terminal}
+The program crashes only when it meets a name that is missing, which might
+be weeks after release. mypy reports the same bug immediately, without
+running anything, because the return type admits \texttt{None} and the
+caller never handled it. The fix is the explicit check from Lesson~1.3:
+\texttt{if address is None: ...}.
+
+\paragraph{Scope.} When Python meets a name inside a function, it looks in
+four places, in order: the \textbf{L}ocal scope of the function, the
+\textbf{E}nclosing functions' scopes, the module's \textbf{G}lobal scope,
+and the \textbf{B}uilt-ins (LEGB). One rule causes most surprises:
+\emph{assigning} to a name anywhere in a function makes it local to the
+whole function.
+\begin{lstlisting}
+calls = 0
+
+
+def count_call():
+    calls += 1        # assignment makes `calls` local to this function
+
+
+try:
+    count_call()
+except UnboundLocalError as exc:
+    print("UnboundLocalError:", exc)
+
+
+def make_counter():
+    count = 0
+
+    def increment() -> int:
+        nonlocal count
+        count += 1
+        return count
+
+    return increment
+
+
+tick = make_counter()
+print(tick(), tick(), tick())
+other = make_counter()
+print(other(), tick())
+\end{lstlisting}
+\begin{terminal}
+UnboundLocalError: cannot access local variable 'calls' where it is not associated with a value
+1 2 3
+1 4
+\end{terminal}
+\texttt{increment} is a \textbf{closure}: it keeps access to the variable
+\texttt{count} of the call to \texttt{make\_counter} that created it, after
+that call has returned. Each call to \texttt{make\_counter} creates a
+separate \texttt{count}, so \texttt{tick} and \texttt{other} count
+independently. \texttt{nonlocal} (or \texttt{global}) is needed only to
+\emph{rebind} an outer name; reading it needs nothing. Prefer passing values
+in and returning them out: functions that change globals are hard to test,
+as the lab will show.
+
+\paragraph{Functions are objects.} A \texttt{def} statement creates a
+function object and binds it to a name, so functions can be stored in
+dicts, passed as arguments and returned (as \texttt{make\_counter} just
+did). A \textbf{decorator} is a function that takes a function and returns
+a function; the syntax \texttt{@tool} above a \texttt{def} means
+\texttt{echo = tool(echo)}. This gives a clean way to build the
+\emph{tool registry} at the heart of every agent framework:
+\begin{lstlisting}
+from collections.abc import Callable
+
+TOOLS: dict[str, Callable[..., str]] = {}
+
+
+def tool(func: Callable[..., str]) -> Callable[..., str]:
+    """Decorator: register func in TOOLS under its own name."""
+    TOOLS[func.__name__] = func
+    return func
+
+
+@tool
+def echo(text: str) -> str:
+    """Return the text unchanged."""
+    return text
+
+
+@tool
+def shout(text: str) -> str:
+    """Return the text in capitals."""
+    return text.upper() + "!"
+
+
+print(sorted(TOOLS))
+for name in ("echo", "shout"):
+    func = TOOLS[name]
+    print(f"{name}: {func('ready')}   doc={func.__doc__!r}")
+print(type(echo).__name__, echo.__name__, callable(echo))
+\end{lstlisting}
+\begin{terminal}
+['echo', 'shout']
+echo: ready   doc='Return the text unchanged.'
+shout: READY!   doc='Return the text in capitals.'
+function echo True
+\end{terminal}
+Look at what the registry holds: a name, a callable, and a docstring that
+describes it. Add the parameter types and you have everything an LLM needs
+to decide which tool to call. The OpenAI Agents SDK's
+\texttt{@function\_tool} and PydanticAI's \texttt{@agent.tool}, which you
+will use in Week~10, are this same decorator pattern, extended to read the
+type hints and build a JSON schema.
+
+% ---------------------------------------------------------------------
+\subsection{Exceptions}
+\label{ssec:l15-exceptions}
+
+When a function cannot keep its contract, it \textbf{raises} an exception.
+Normal execution stops, and Python \emph{unwinds} the call stack: it leaves
+each active function in turn, looking for a \texttt{try} block with a
+matching \texttt{except} clause (Figure~\ref{fig:l15-unwind}). If none
+matches, the program prints a traceback and exits with code~1, which is
+exactly what you saw in Lesson~1.3's encoding crash.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\small,
+  frame/.style={draw,rounded corners,minimum width=48mm,minimum height=8mm,fill=blue!6,font=\ttfamily\small}]
+  \node[frame] (main) at (0,0) {main()};
+  \node[frame] (loop) at (0,-1.2) {run\_step(action)};
+  \node[frame,fill=red!8] (calc) at (0,-2.4) {calculate("div", 1, 0)};
+  \draw[flow] (main) -- node[lbl,left]{calls} (loop);
+  \draw[flow] (loop) -- node[lbl,left]{calls} (calc);
+  \node[anchor=east,font=\scriptsize,align=right] at (-2.9,-2.4)
+    {\textbf{raise} \texttt{ToolArgumentError}\\(from \texttt{ZeroDivisionError})};
+  \node[anchor=east,font=\scriptsize,align=right] at (-2.9,-1.2)
+    {\texttt{except ToolArgumentError}\\handles it: report to the\\model, then continue};
+  \draw[-{Stealth[length=2mm]},thick,red!70!black,dashed] (calc.east) to[out=0,in=0,looseness=1.8]
+     node[lbl,right,align=left,text=black,xshift=2mm]{unwinds: no handler\\in \texttt{calculate}} (loop.east);
+\end{tikzpicture}
+\caption{An exception unwinds the call stack until a matching
+\texttt{except} is found. Here the agent loop's \texttt{run\_step} catches
+the tool's error and turns it into an observation for the model; the
+program does not crash.}
+\label{fig:l15-unwind}
+\end{figure}
+
+\paragraph{The full \texttt{try} statement.} Each clause has a distinct job:
+\begin{lstlisting}
+def attempt(value: str) -> None:
+    print(f"attempt({value!r})")
+    try:
+        number = int(value)
+    except ValueError as exc:
+        print("  except :", exc)
+    else:
+        print("  else   : parsed", number)
+    finally:
+        print("  finally: always runs")
+
+
+attempt("42")
+attempt("forty-two")
+print([cls.__name__ for cls in ZeroDivisionError.__mro__])
+print([cls.__name__ for cls in KeyboardInterrupt.__mro__])
+\end{lstlisting}
+\begin{terminal}
+attempt('42')
+  else   : parsed 42
+  finally: always runs
+attempt('forty-two')
+  except : invalid literal for int() with base 10: 'forty-two'
+  finally: always runs
+\end{terminal}
+\begin{terminal}
+['ZeroDivisionError', 'ArithmeticError', 'Exception', 'BaseException', 'object']
+['KeyboardInterrupt', 'BaseException', 'object']
+\end{terminal}
+Put in the \texttt{try} block only the code that may raise the exception you
+are handling; code that should run when it succeeded goes in \texttt{else},
+so that a bug there is not accidentally caught. \texttt{finally} runs
+whatever happens, including a \texttt{return} or an uncaught exception; it
+is where cleanup belongs, although a \texttt{with} statement (which you have
+used for files since Monday) usually does that cleanup for you.
+
+Exceptions are classes arranged in a hierarchy, and an \texttt{except}
+clause catches the named class \emph{and all its subclasses}. The last two
+lines show why the hierarchy has two roots. Errors in your program derive
+from \texttt{Exception}. \texttt{KeyboardInterrupt} (Ctrl+C) and
+\texttt{SystemExit} (from \texttt{sys.exit}) derive only from
+\texttt{BaseException}, so that \texttt{except Exception} does not trap
+them~\cite{pydocs_exceptions}.
+
+\begin{pitfall}{Never write a bare \texttt{except:}}
+\texttt{except:} with no class catches \texttt{BaseException}, including
+Ctrl+C and \texttt{sys.exit}. An agent loop written as
+\texttt{while True: try: step() except: pass} can be stopped by neither the
+user nor the code, and it hides every bug as well. Catch the narrowest class
+you can handle, and let everything else propagate.
+\end{pitfall}
+
+\paragraph{Ask forgiveness, or look first?} Python style usually prefers
+\emph{EAFP}, ``easier to ask forgiveness than permission'': try the
+operation and handle the exception (\texttt{try: d[key] except KeyError}),
+rather than \emph{LBYL}, ``look before you leap''
+(\texttt{if key in d: d[key]}). EAFP avoids checking twice and avoids
+\emph{race conditions}, in which the state changes between the check and
+the use: a file that exists when you check it can be deleted before you open
+it.
+
+\paragraph{Designing an error hierarchy.} A caller can only react sensibly
+to an error it can distinguish. Define one base class for your component,
+and subclasses for the situations that need different reactions:
+\begin{lstlisting}
+class ToolError(Exception):
+    """Base class for every error a tool reports to the agent loop."""
+
+
+class ToolArgumentError(ToolError):
+    """The arguments were invalid; retrying with the same ones will fail."""
+
+
+def divide(a: float, b: float) -> float:
+    try:
+        return a / b
+    except ZeroDivisionError as exc:
+        raise ToolArgumentError(f"cannot divide {a} by zero") from exc
+
+
+try:
+    divide(1, 0)
+except ToolError as exc:
+    print(type(exc).__name__, "|", exc, "| cause:", repr(exc.__cause__))
+    exc.add_note("tool=calculator step=3")
+    print("notes:", exc.__notes__)
+
+divide(1, 0)
+\end{lstlisting}
+\begin{terminal}
+ToolArgumentError | cannot divide 1 by zero | cause: ZeroDivisionError('division by zero')
+notes: ['tool=calculator step=3']
+Traceback (most recent call last):
+  File "C:\labs\week1-lab\chaining.py", line 11, in divide
+    return a / b
+           ~~^~~
+ZeroDivisionError: division by zero
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\labs\week1-lab\chaining.py", line 23, in <module>
+    divide(1, 0)
+    ~~~~~~^^^^^^
+  File "C:\labs\week1-lab\chaining.py", line 13, in divide
+    raise ToolArgumentError(f"cannot divide {a} by zero") from exc
+ToolArgumentError: cannot divide 1 by zero
+\end{terminal}
+
+Three techniques are at work. \textbf{Translation}: the low-level
+\texttt{ZeroDivisionError} becomes a \texttt{ToolArgumentError}, a word
+in the vocabulary of the agent loop, which can catch \texttt{ToolError}
+without knowing anything about arithmetic. \textbf{Chaining}:
+\texttt{raise ... from exc} records the original exception as
+\texttt{\_\_cause\_\_}, and the traceback shows both, joined by ``The above
+exception was the direct cause''~\cite{pep3134}; write \texttt{from None}
+when the original adds nothing. \textbf{Notes}: \texttt{add\_note}
+(Python 3.11+) attaches context, such as which tool and which step, to an
+exception as it travels, without changing its type~\cite{pep678}.
+
+Read tracebacks from the \emph{bottom}: the last line is the exception type
+and message, the frames above it are the path that led there, most recent
+last, and the \texttt{\textasciitilde\textasciitilde\textasciicircum} markers
+point to the exact expression.
+
+\begin{practice}{Errors as part of the interface}
+Decide for every tool which failures are the \emph{caller's} fault (bad
+arguments: report them so the model can correct itself), which are
+\emph{transient} (a timeout: retrying may help) and which are \emph{bugs}
+(let them propagate and fail loudly). Give each its own exception class.
+Error messages are read by a language model as well as by people, so make
+them specific and actionable: ``unknown operation 'pow'; expected one of
+['add', 'div', 'mul', 'sub']'' lets the model fix its next call; ``invalid
+input'' does not.
+\end{practice}
+
+% ---------------------------------------------------------------------
+\subsection{Modules, Packages and Virtual Environments}
+\label{ssec:l15-venv}
+
+\paragraph{Modules and packages.} Every \texttt{.py} file is a
+\textbf{module}; a directory of modules with an \texttt{\_\_init\_\_.py}
+file is a \textbf{package}. \texttt{import week1.tools} makes Python search
+the directories listed in \texttt{sys.path} for \texttt{week1}, run its
+\texttt{\_\_init\_\_.py} and then \texttt{tools.py} once, and cache the
+resulting module objects in \texttt{sys.modules}. The first entry of
+\texttt{sys.path} is the directory of the script being run (or the current
+directory, with \texttt{python -m}), which is why \texttt{python -m
+week1.loglens} works from the project root. When a module is run as a
+program its \texttt{\_\_name\_\_} is \texttt{"\_\_main\_\_"}; when it is
+imported it is the module's name. That is why the
+\texttt{if \_\_name\_\_ == "\_\_main\_\_":} guard you have written since
+Monday lets the same file serve as both a program and a library that tests
+can import without running \texttt{main}.
+
+\paragraph{The dependency problem.} Third-party packages such as pytest are
+installed into a \emph{site-packages} directory. If every project shares the
+interpreter's site-packages, then project A needing pytest 8 and project B
+needing pytest 9 is a conflict with no solution, upgrading for one project
+silently changes another, and nobody can say which versions a project
+actually needs.
+
+\begin{definition}{Virtual environment}
+A \textbf{virtual environment} is a directory containing a
+\texttt{pyvenv.cfg} file, a \texttt{Scripts} (Windows) or \texttt{bin}
+(Linux, macOS) directory with a \texttt{python} executable, and its own
+empty site-packages. When that executable starts, it finds
+\texttt{pyvenv.cfg}, sets \texttt{sys.prefix} to the environment directory
+while \texttt{sys.base\_prefix} still points to the base installation, and
+uses the environment's site-packages instead of the base one~\cite{pep405,pydocs_venv}.
+\end{definition}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\small,node distance=6mm and 20mm]
+  \node[node,align=left,minimum width=46mm] (base)
+    {\textbf{Base installation}\\\footnotesize\texttt{C:\textbackslash Program Files\textbackslash Python313}\\
+     \footnotesize standard library (\texttt{Lib})\\\footnotesize \texttt{sys.base\_prefix}};
+  \node[node,align=left,minimum width=52mm,right=of base,fill=green!8] (venv)
+    {\textbf{Virtual environment}\\\footnotesize\texttt{C:\textbackslash labs\textbackslash week1-lab\textbackslash .venv}\\
+     \footnotesize\texttt{pyvenv.cfg}, \texttt{Scripts\textbackslash python.exe}\\
+     \footnotesize own \texttt{Lib\textbackslash site-packages}: pytest, mypy\\
+     \footnotesize \texttt{sys.prefix}};
+  \draw[flow] (venv.west) -- node[lbl,above]{\texttt{home =}} node[lbl,below]{std library} (base.east);
+  \node[ext,below=of venv,minimum width=52mm] (req) {\texttt{requirements.txt} in Git\\\footnotesize exact versions to recreate it};
+  \draw[flow,dashed] (venv) -- node[lbl,right]{\texttt{pip freeze}} (req);
+\end{tikzpicture}
+\caption{A virtual environment borrows the standard library from the base
+installation but has its own site-packages. The environment itself is
+disposable and never committed; \texttt{requirements.txt} is what you
+commit.}
+\label{fig:l15-venv}
+\end{figure}
+
+Three habits follow (Figure~\ref{fig:l15-venv}). \emph{One environment per
+project}, in a folder called \texttt{.venv} at the project root.
+\emph{Never commit it}: it contains absolute paths and platform-specific
+binaries, and it can be rebuilt in seconds; your \texttt{.gitignore} from
+Tuesday already excludes it. \emph{Record what is installed} in
+\texttt{requirements.txt} with exact versions (\texttt{pytest==9.2.0}),
+so that a teammate, a CI server and a Docker image (Week~5) can all build
+the same environment with \texttt{pip install -r requirements.txt}.
+\texttt{sysprobe}'s \texttt{in\_virtualenv()} from Monday compares
+\texttt{sys.prefix} with \texttt{sys.base\_prefix}; today you will see it
+report \texttt{yes} for the first time.
+
+\begin{underthehood}{what activation really does}
+Activating an environment (\texttt{.venv\textbackslash Scripts\textbackslash
+Activate.ps1} in PowerShell, \texttt{source .venv/bin/activate} in bash)
+does only three things to your \emph{shell}: it puts the environment's
+\texttt{Scripts} or \texttt{bin} directory first on PATH, sets
+\texttt{VIRTUAL\_ENV}, and changes the prompt. Nothing else is magic: you
+can skip activation and run \texttt{.venv\textbackslash Scripts\textbackslash
+python.exe} directly, which is what scripts and CI pipelines usually do.
+This is Lesson~1.1's PATH lookup again: activation only changes which
+\texttt{python} is found first.
+\end{underthehood}
+
+% ---------------------------------------------------------------------
+\subsection{Automated Testing with pytest}
+\label{ssec:l15-testing}
+
+A \textbf{test} is code that runs your code with known inputs and checks
+the results automatically. Tests turn ``I tried it and it seemed to work''
+into a repeatable, shareable claim, and they let you change code later with
+confidence that you would notice a break. Kent Beck's
+\emph{Test-Driven Development}~\cite{beck2002tdd} popularised writing the
+test first; whether or not you do, the discipline is the same.
+
+\paragraph{Anatomy of a test.} pytest~\cite{pytestdocs} collects files named
+\texttt{test\_*.py} and runs every function whose name starts with
+\texttt{test}. A test has three parts, often separated by blank lines:
+\emph{Arrange} the inputs, \emph{Act} by calling the code once, and
+\emph{Assert} the outcome with a plain \texttt{assert} statement. When an
+assertion fails, pytest rewrites it to show the values on both sides, so
+you never need special assertion methods.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}l X@{}}
+\toprule
+\textbf{Feature} & \textbf{Use it to\ldots}\\
+\midrule
+\texttt{@pytest.mark.parametrize} & run one test function over a table of cases, each reported separately\\
+\texttt{pytest.raises(E, match=...)} & assert that a block raises \texttt{E} with a message matching a regular expression\\
+\texttt{pytest.approx} & compare floats with a tolerance (Lesson~1.3)\\
+\texttt{tmp\_path} fixture & get a fresh, empty temporary directory for files\\
+\texttt{capsys} fixture & capture what the code wrote to stdout and stderr\\
+\texttt{monkeypatch} fixture & set environment variables or attributes for one test, undone automatically afterwards\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A \textbf{fixture} is something a test needs, supplied by pytest when the
+test function names it as a parameter. Fixtures are how you keep tests
+\emph{isolated}: each test gets its own directory and its own environment,
+so tests never depend on each other or on your machine's state, and they
+can run in any order.
+
+\begin{practice}{What makes a good test suite}
+Test the \emph{contract}, not the implementation: inputs, outputs, errors
+and side effects that callers rely on. Include the \emph{boundaries}
+(empty input, one item, the largest allowed value) and the \emph{error
+paths}, which is where real bugs live. Keep tests fast and deterministic:
+no network, no clock, no randomness without a seed. Most tests should be
+small \emph{unit} tests of single functions, with fewer, slower tests of
+whole programs on top, the shape Fowler calls the \emph{test
+pyramid}~\cite{fowler2012pyramid}. And watch every new test fail at least
+once: a test that cannot fail proves nothing.
+\end{practice}
+
+% ---------------------------------------------------------------------
+\subsection{Guided Lab 1.5: Package the Week's Tools}
+\label{ssec:l15-lab}
+\startlab
+
+\textbf{Goal.} Turn this week's scripts into a small, tested Python
+project: a virtual environment with pinned dependencies, a package
+\texttt{week1} containing \texttt{sysprobe}, \texttt{loglens} and a new
+\texttt{tools} module (the tools Saturday's agent loop will call), a pytest
+suite of 30 tests, a type check, and a README.
+
+\begin{center}
+\small
+\begin{minipage}{0.62\linewidth}
+\begin{lstlisting}[language={},numbers=none,title={\footnotesize\itshape Target layout of C:\textbackslash labs\textbackslash week1-lab}]
+week1-lab/
+  .venv/                 (not committed)
+  pyproject.toml         project metadata, pytest settings
+  requirements.txt       pinned dependencies
+  README.md
+  week1/
+    __init__.py
+    sysprobe.py          from Lesson 1.1
+    loglens.py           from Lesson 1.4
+    tools.py             new today
+  tests/
+    test_sysprobe.py
+    test_loglens.py
+    test_tools.py
+  data_model/  loglens/  docs/   (earlier lessons)
+\end{lstlisting}
+\end{minipage}
+\end{center}
+
+\labstep{Create and inspect the virtual environment}
+\begin{shellcode}[PowerShell, in C:\textbackslash labs\textbackslash week1-lab]
+git switch -c feature/package-and-tests
+python -m venv .venv
+Get-Content .venv\pyvenv.cfg
+\end{shellcode}
+\begin{terminal}
+home = C:\Program Files\Python313
+include-system-site-packages = false
+version = 3.13.10
+executable = C:\Program Files\Python313\python.exe
+command = C:\Program Files\Python313\python.exe -m venv C:\labs\week1-lab\.venv
+\end{terminal}
+Now activate it and confirm which interpreter PATH finds:
+\begin{shellcode}[PowerShell (bash: source .venv/bin/activate; command -v python)]
+.\.venv\Scripts\Activate.ps1
+(Get-Command python).Source
+python -c "import sys; print(sys.prefix); print(sys.base_prefix)"
+\end{shellcode}
+\begin{terminal}
+C:\labs\week1-lab\.venv\Scripts\python.exe
+C:\labs\week1-lab\.venv
+C:\Program Files\Python313
+\end{terminal}
+Your prompt now begins with \texttt{(.venv)}. Python 3.13's \texttt{venv}
+also writes a \texttt{.gitignore} containing \texttt{*} inside
+\texttt{.venv}, so the environment ignores itself even without your
+project's \texttt{.gitignore}.
+
+\begin{pitfall}{``running scripts is disabled on this system''}
+If \texttt{Activate.ps1} fails with this message, PowerShell's
+\emph{execution policy} blocks unsigned scripts. The usual setting for
+developers is \texttt{Set-ExecutionPolicy -Scope CurrentUser RemoteSigned},
+which allows local scripts and requires downloaded ones to be signed;
+your organisation may manage this policy centrally, so ask before changing
+it~\cite{ms_about_execution_policies}. Activation is a convenience: you can
+always run \texttt{.\textbackslash .venv\textbackslash Scripts\textbackslash
+python.exe} directly instead.
+\end{pitfall}
+
+\labstep{Install and pin the dependencies}
+\begin{shellcode}[PowerShell or bash, with the environment active]
+python -m pip install pytest==9.2.0 mypy==1.19.1
+python -m pip freeze > requirements.txt
+Get-Content requirements.txt
+\end{shellcode}
+\begin{terminal}
+colorama==0.4.6
+iniconfig==2.3.1
+librt==0.17.0
+mypy==1.19.1
+mypy_extensions==1.2.0
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0
+pytest==9.2.0
+typing_extensions==4.16.0
+\end{terminal}
+You asked for two packages and got ten: \texttt{pip freeze} records the
+\emph{transitive} dependencies too, which is what makes the environment
+reproducible. Always run pip as \texttt{python -m pip}, so that you know
+which interpreter (and therefore which environment) it installs into.
+
+\begin{checkpoint}
+Run \texttt{python -m pip list}: you see only these packages and pip, not
+whatever is installed globally. Then imagine a teammate on Linux: they
+would run \texttt{python -m venv .venv}, activate, and
+\texttt{python -m pip install -r requirements.txt}. One line will surprise
+them: \texttt{colorama} is needed by pytest only on Windows. A plain freeze
+is a snapshot of \emph{one} machine; cross-platform lock files, which record
+such conditions, arrive with the \texttt{uv} tool later in the course.
+\end{checkpoint}
+
+\labstep{Turn the scripts into a package}
+Move the existing scripts with \texttt{git mv}, so Git records the move and
+\texttt{git log --follow} keeps their history:
+\begin{shellcode}[PowerShell or bash]
+mkdir week1, tests
+git mv sysprobe.py week1/sysprobe.py
+git mv loglens/loglens.py week1/loglens.py
+\end{shellcode}
+(In bash, write \texttt{mkdir week1 tests}.) Create
+\texttt{week1/\_\_init\_\_.py} containing only a docstring,
+\verb|"""week1: the command-line tools built in Week 1 of the roadmap."""|,
+and \texttt{pyproject.toml}, the standard file for project metadata and
+tool settings~\cite{pep621}:
+\begin{lstlisting}[language={},title={\footnotesize\itshape pyproject.toml}]
+[project]
+name = "week1-tools"
+version = "0.1.0"
+description = "Command-line tools from Week 1 of the agentic engineering roadmap"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+\end{lstlisting}
+\texttt{pythonpath = ["."]} adds the project root to \texttt{sys.path}
+during tests, so \texttt{from week1 import loglens} works. The tools now run
+as modules of the package:
+\begin{shellcode}[PowerShell or bash]
+python -m week1.sysprobe
+\end{shellcode}
+\begin{terminal}
+python_version : 3.13.10
+implementation : CPython
+executable     : C:\labs\week1-lab\.venv\Scripts\python.exe
+virtualenv     : yes
+os             : Windows 11
+cwd            : C:\labs\week1-lab
+git            : C:\Program Files\Git\cmd\git.EXE
+\end{terminal}
+\texttt{virtualenv : yes}, for the first time this week, and the
+executable is the environment's.
+
+\labstep{Write the tools module}
+Create \texttt{week1/tools.py}. It contains the error hierarchy from the
+concepts section and three deterministic tools with strict argument checks.
+\begin{lstlisting}
+"""week1.tools: small deterministic tools for Saturday's agent loop.
+
+Every tool validates its arguments and reports bad ones by raising
+ToolArgumentError, so the caller can tell "the model asked for something
+impossible" from a bug in the tool itself.
+"""
+
+import operator
+
+UNITS = {"h": 3600, "m": 60, "s": 1}
+OPERATIONS = {
+    "add": operator.add,
+    "sub": operator.sub,
+    "mul": operator.mul,
+    "div": operator.truediv,
+}
+
+
+class ToolError(Exception):
+    """Base class for every error a tool reports to the agent loop."""
+
+
+class ToolArgumentError(ToolError):
+    """The arguments were invalid; retrying with the same ones will fail."""
+
+
+def calculate(op: str, a: float, b: float) -> float:
+    """Apply a binary arithmetic operation: add, sub, mul or div."""
+    try:
+        func = OPERATIONS[op]
+    except KeyError:
+        raise ToolArgumentError(
+            f"unknown operation {op!r}; expected one of {sorted(OPERATIONS)}"
+        ) from None
+    try:
+        return func(a, b)
+    except ZeroDivisionError as exc:
+        raise ToolArgumentError("division by zero") from exc
+
+
+def parse_duration(text: str) -> int:
+    """Convert a duration such as '90s', '2m' or '1h30m' to seconds.
+
+    Units must appear at most once each, in the order h, m, s.
+    """
+    total = 0
+    digits = ""
+    last_unit = -1                       # position in "hms" of the last unit
+    for char in text.strip().lower():
+        if "0" <= char <= "9":
+            digits += char
+        elif char in UNITS:
+            position = "hms".index(char)
+            if not digits or position <= last_unit:
+                raise ToolArgumentError(f"invalid duration {text!r}")
+            total += int(digits) * UNITS[char]
+            digits = ""
+            last_unit = position
+        else:
+            raise ToolArgumentError(f"invalid duration {text!r}")
+    if digits or last_unit == -1:        # trailing number, or no unit at all
+        raise ToolArgumentError(f"invalid duration {text!r}")
+    return total
+
+
+def word_count(text: str) -> int:
+    """Count whitespace-separated words."""
+    return len(text.split())
+\end{lstlisting}
+Notice the design decisions. Operations are looked up in a dict of
+functions from the \texttt{operator} module (functions as objects) rather
+than an \texttt{if} chain. The unknown-operation error is raised
+\texttt{from None} because the internal \texttt{KeyError} would only
+distract the reader, while the division error keeps its cause.
+\texttt{parse\_duration} compares characters with \texttt{"0" <= char <= "9"}
+instead of \texttt{char.isdigit()}, because \texttt{isdigit} is also true
+for characters such as superscript two, which \texttt{int} rejects: a
+Lesson~1.3 lesson about Unicode, applied.
+
+\labstep{Write parametrised tests for the tools}
+Create \texttt{tests/test\_tools.py}:
+\begin{lstlisting}
+import pytest
+
+from week1.tools import (
+    ToolArgumentError,
+    ToolError,
+    calculate,
+    parse_duration,
+    word_count,
+)
+
+
+@pytest.mark.parametrize(
+    ("op", "a", "b", "expected"),
+    [("add", 2, 3, 5), ("sub", 2, 3, -1), ("mul", 4, 2.5, 10.0), ("div", 7, 2, 3.5)],
+)
+def test_calculate(op, a, b, expected):
+    assert calculate(op, a, b) == expected
+
+
+def test_float_results_are_compared_approximately():
+    assert calculate("add", 0.1, 0.2) == pytest.approx(0.3)
+
+
+def test_division_by_zero_is_an_argument_error():
+    with pytest.raises(ToolArgumentError, match="division by zero") as info:
+        calculate("div", 1, 0)
+    assert isinstance(info.value.__cause__, ZeroDivisionError)
+
+
+def test_unknown_operation_lists_the_valid_ones():
+    with pytest.raises(ToolArgumentError, match=r"expected one of \['add'"):
+        calculate("pow", 2, 8)
+
+
+def test_argument_errors_are_tool_errors():
+    assert issubclass(ToolArgumentError, ToolError)
+
+
+@pytest.mark.parametrize(
+    ("text", "seconds"),
+    [("90s", 90), ("2m", 120), ("1h30m", 5400), ("1h0m5s", 3605), (" 2M ", 120)],
+)
+def test_parse_duration(text, seconds):
+    assert parse_duration(text) == seconds
+
+
+@pytest.mark.parametrize("text", ["", "90", "m", "1h1h", "30m1h", "1.5h", "ten minutes"])
+def test_parse_duration_rejects_invalid_text(text):
+    with pytest.raises(ToolArgumentError):
+        parse_duration(text)
+
+
+def test_word_count():
+    assert word_count("  plan   act\nobserve ") == 3
+\end{lstlisting}
+The error tests are as numerous as the success tests, by design: each
+rejected string is a mistake a language model could plausibly make. The
+\texttt{match} argument is a regular expression, so the square bracket is
+escaped. Run only this file:
+\begin{shellcode}[PowerShell or bash]
+python -m pytest -q tests/test_tools.py
+\end{shellcode}
+All 21 cases should pass (the two parametrised tests expand into 5 and
+7 cases).
+
+\labstep{Watch a test fail}
+\label{step:l15-fail}
+A test you have never seen fail might not be testing anything. Introduce a
+bug on purpose: in \texttt{tools.py} change \texttt{"m": 60} to
+\texttt{"m": 6}, and run the file again.
+\begin{terminal}[python -m pytest -q tests/test\_tools.py (output shortened to one failure)]
+.........FF.F........                                                    [100%]
+================================== FAILURES ===================================
+_________________________ test_parse_duration[2m-120] _________________________
+
+text = '2m', seconds = 120
+
+    @pytest.mark.parametrize(
+        ("text", "seconds"),
+        [("90s", 90), ("2m", 120), ("1h30m", 5400), ("1h0m5s", 3605), (" 2M ", 120)],
+    )
+    def test_parse_duration(text, seconds):
+>       assert parse_duration(text) == seconds
+E       AssertionError: assert 12 == 120
+E        +  where 12 = parse_duration('2m')
+
+tests\test_tools.py:44: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_tools.py::test_parse_duration[2m-120] - AssertionError: ass...
+FAILED tests/test_tools.py::test_parse_duration[1h30m-5400] - AssertionError:...
+FAILED tests/test_tools.py::test_parse_duration[ 2M -120] - AssertionError: a...
+3 failed, 18 passed in 0.18s
+\end{terminal}
+Read the report top to bottom: the progress line (\texttt{F} marks each
+failure), the name of the failing case with its parameters in brackets, the
+values of the arguments, the failing line marked \texttt{>}, and the
+\texttt{E} lines showing both sides of the comparison and where the 12 came
+from. Now look at what did \emph{not} fail: \texttt{1h0m5s} passed, because
+zero minutes times the wrong factor is still zero. A test case can only
+detect a bug that changes its result; choosing cases where every part of the
+input matters is a skill. Deliberately planting bugs to check that tests
+catch them is called \emph{mutation testing}, and tools exist to automate
+it. Restore \texttt{"m": 60} and confirm the file passes again.
+
+\labstep{Test the command-line tools with fixtures}
+\texttt{loglens.main} reads a file and prints, which sounds hard to test.
+Fixtures make it easy: \texttt{tmp\_path} supplies a directory for a small
+log, and \texttt{capsys} captures the output. Create
+\texttt{tests/test\_loglens.py}:
+\begin{lstlisting}
+from week1 import loglens
+
+GOOD = "2026-01-07T09:00:00Z ERROR llm user=u0001 latency_ms=250 msg=timeout after 30s"
+SAMPLE = [
+    GOOD,
+    "2026-01-07T09:00:01Z INFO planner user=u0002 latency_ms=100 msg=ok",
+    "#### corrupted line",
+    "2026-01-07T09:00:02Z INFO planner user=u0001 latency_ms=300 msg=ok",
+]
+
+
+def test_parse_line_keeps_spaces_in_the_message():
+    record = loglens.parse_line(GOOD + "\n")
+    assert record["msg"] == "timeout after 30s"
+    assert record["latency_ms"] == 250
+
+
+def test_parse_line_rejects_a_non_numeric_latency():
+    assert loglens.parse_line(GOOD.replace("latency_ms=250", "latency_ms=fast")) is None
+
+
+def test_percentile_uses_nearest_rank():
+    assert loglens.percentile([50, 15, 40, 20, 35], 30) == 20
+    assert loglens.percentile([50, 15, 40, 20, 35], 100) == 50
+
+
+def test_main_summarises_a_small_log(tmp_path, capsys):
+    log = tmp_path / "app.log"
+    log.write_text("\n".join(SAMPLE) + "\n", encoding="utf-8")
+
+    code = loglens.main([str(log), "--top", "1"])
+
+    out = capsys.readouterr().out
+    assert code == loglens.EXIT_OK
+    assert "records        : 3" in out
+    assert "malformed      : 1" in out
+    assert "distinct users : 2" in out
+    assert "     1  timeout after 30s" in out
+
+
+def test_main_reports_an_unreadable_file(tmp_path, capsys):
+    code = loglens.main([str(tmp_path / "missing.log")])
+
+    captured = capsys.readouterr()
+    assert code == loglens.EXIT_READ_ERROR
+    assert captured.out == ""
+    assert "cannot read" in captured.err
+\end{lstlisting}
+Four lines of input, chosen by hand, exercise every branch: two levels, a
+repeated user, a corrupted line and a message containing spaces. The
+percentile values come from a worked example you can check with pencil and
+paper (sorted: 15, 20, 35, 40, 50; 30\% of 5 is 1.5, rounded up to rank 2).
+This is the advantage of designing \texttt{main(argv) -> int} on Monday:
+because \texttt{main} takes its arguments and returns its exit code instead
+of reading \texttt{sys.argv} and calling \texttt{sys.exit}, a test can call
+it like any other function.
+
+Now \texttt{sysprobe}. It reads the environment, which differs between
+machines; \texttt{monkeypatch} replaces it for the duration of one test.
+Create \texttt{tests/test\_sysprobe.py}:
+\begin{lstlisting}
+import sys
+
+from week1 import sysprobe
+
+
+def test_missing_env_vars_reports_only_the_missing_names(monkeypatch):
+    monkeypatch.setenv("DEMO_TOKEN", "example-value")
+    monkeypatch.delenv("DEMO_MISSING", raising=False)
+    assert sysprobe.missing_env_vars(["DEMO_TOKEN", "DEMO_MISSING"]) == ["DEMO_MISSING"]
+
+
+def test_secret_values_are_never_printed(monkeypatch, capsys):
+    monkeypatch.setenv("DEMO_TOKEN", "example-value")
+    sysprobe.main(["DEMO_TOKEN"])
+    captured = capsys.readouterr()
+    assert "example-value" not in captured.out + captured.err
+
+
+def test_unknown_option_is_a_usage_error(capsys):
+    assert sysprobe.main(["--bogus"]) == sysprobe.EXIT_USAGE
+    assert "unknown option --bogus" in capsys.readouterr().err
+
+
+def test_in_virtualenv_compares_the_two_prefixes(monkeypatch):
+    monkeypatch.setattr(sys, "prefix", "/labs/week1-lab/.venv")
+    monkeypatch.setattr(sys, "base_prefix", "/usr")
+    assert sysprobe.in_virtualenv() is True
+    monkeypatch.setattr(sys, "prefix", "/usr")
+    assert sysprobe.in_virtualenv() is False
+\end{lstlisting}
+The second test turns a security promise from Monday (``values are never
+printed'') into a check that runs on every change. Whenever a requirement
+matters, ask whether a test enforces it; if not, it will eventually be
+broken by someone who never read the requirement.
+
+\labstep{Run the whole suite and the type checker}
+\label{step:l15-suite}
+\begin{shellcode}[PowerShell or bash]
+python -m pytest -v
+\end{shellcode}
+\begin{terminal}[output shortened: the 21 lines for test\_tools.py are omitted]
+============================= test session starts =============================
+platform win32 -- Python 3.13.10, pytest-9.2.0, pluggy-1.7.0 -- C:\labs\week1-lab\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\labs\week1-lab
+configfile: pyproject.toml
+testpaths: tests
+collecting ... collected 30 items
+
+tests/test_loglens.py::test_parse_line_keeps_spaces_in_the_message PASSED [  3%]
+tests/test_loglens.py::test_parse_line_rejects_a_non_numeric_latency PASSED [  6%]
+tests/test_loglens.py::test_percentile_uses_nearest_rank PASSED          [ 10%]
+tests/test_loglens.py::test_main_summarises_a_small_log PASSED           [ 13%]
+tests/test_loglens.py::test_main_reports_an_unreadable_file PASSED       [ 16%]
+tests/test_sysprobe.py::test_missing_env_vars_reports_only_the_missing_names PASSED [ 20%]
+tests/test_sysprobe.py::test_secret_values_are_never_printed PASSED      [ 23%]
+tests/test_sysprobe.py::test_unknown_option_is_a_usage_error PASSED      [ 26%]
+tests/test_sysprobe.py::test_in_virtualenv_compares_the_two_prefixes PASSED [ 30%]
+...
+============================= 30 passed in 0.92s ==============================
+\end{terminal}
+The header is worth reading: it confirms the interpreter is the
+environment's, and that pytest found its settings in
+\texttt{pyproject.toml}. Then run the type checker over the package:
+\begin{shellcode}[PowerShell or bash]
+python -m mypy week1
+\end{shellcode}
+\begin{terminal}
+Success: no issues found in 4 source files
+\end{terminal}
+
+\begin{checkpoint}
+30 tests pass in under a second, and mypy is clean. Run
+\texttt{python -m week1.loglens loglens/app.log --top 2} and check that the
+first lines match Lesson~1.4's output exactly: the move into a package
+changed how the tool is started, not what it does.
+\end{checkpoint}
+
+\labstep{Write the README, commit and merge}
+Create \texttt{README.md}. A README answers, in this order: what the
+project is, how to set it up, how to use it, and how to test it.
+\begin{lstlisting}[language={},numbers=none,title={\footnotesize\itshape README.md}]
+# week1-tools
+
+Command-line tools from Week 1 of the agentic engineering roadmap:
+
+- `week1.sysprobe`: report facts about the Python process; check
+  required environment variables (exit 0 ok, 1 check failed, 2 usage).
+- `week1.loglens`: stream and summarise an agent log (exit 0 ok,
+  1 unreadable file, 2 usage).
+- `week1.tools`: deterministic tools (calculate, parse_duration,
+  word_count) for the Week 1 agent loop.
+
+## Setup (Python 3.11+)
+
+    python -m venv .venv
+    .venv\Scripts\Activate.ps1        # bash: source .venv/bin/activate
+    python -m pip install -r requirements.txt
+
+## Usage
+
+    python -m week1.sysprobe DEMO_TOKEN
+    python -m week1.loglens loglens/app.log --top 3
+
+## Tests
+
+    python -m pytest
+    python -m mypy week1
+\end{lstlisting}
+\begin{shellcode}[PowerShell or bash]
+git add pyproject.toml requirements.txt README.md week1 tests
+git status --short
+git commit -m "Package week 1 tools with tests and pinned dependencies"
+git switch main
+git merge feature/package-and-tests
+git push
+\end{shellcode}
+Before committing, check \texttt{git status --short}: it must show the
+moves as \texttt{R} (renamed) and must \emph{not} list anything inside
+\texttt{.venv} or \texttt{.pytest\_cache}.
+
+\subsubsection*{Troubleshooting}
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.2cm}
+    >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Symptom} & \textbf{Likely cause} & \textbf{Fix}\\
+\midrule
+\texttt{ModuleNotFoundError: No module named 'week1'} & Running from the wrong directory, or \texttt{pythonpath} missing from \texttt{pyproject.toml} & Run from the project root; check the \texttt{[tool.pytest.ini\_options]} table\\
+\texttt{No module named pytest} & The environment is not active, or pip installed elsewhere & Activate, then always use \texttt{python -m pip} and \texttt{python -m pytest}\\
+pytest collects 0 items & Files or functions not named \texttt{test\_*} / \texttt{test*} & Rename them\\
+A test passes alone but fails in the full run & Tests share state (a global, a file, an environment variable) & Use \texttt{tmp\_path} and \texttt{monkeypatch}; never modify globals directly\\
+\texttt{Activate.ps1} is blocked & PowerShell execution policy & See the pitfall in Step~1, or call \texttt{.venv\textbackslash Scripts\textbackslash python.exe} directly\\
+\texttt{.venv} appears in \texttt{git status} & Missing \texttt{.gitignore} entry (and a Python older than 3.13) & Add \texttt{.venv/} to \texttt{.gitignore}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsubsection*{Stretch Challenges}
+\begin{enumerate}
+  \item \textbf{Strict typing.} Run \texttt{python -m mypy --strict week1}.
+        It reports 11 errors, mostly generic types written without their
+        parameters (\texttt{dict} instead of \texttt{dict[str, object]},
+        \texttt{Counter} instead of \texttt{Counter[str]}). Fix them all and
+        explain each fix in one line.
+  \item \textbf{Test coverage.} Install \texttt{pytest-cov} and run
+\begin{shellcode}
+python -m pytest --cov=week1 --cov-report=term-missing
+\end{shellcode}
+        Add tests for the lines it reports as never executed. Then explain
+        why 100\% line coverage would still miss the planted bug of
+        Step~\ref{step:l15-fail} if \texttt{1h0m5s} were the only test case
+        containing minutes.
+  \item \textbf{A transient error.} Add a class
+        \texttt{ToolTimeoutError(ToolError)} and a function
+        \texttt{with\_retries(func, attempts)} that retries only on that
+        class. Test it with a fake tool, written as a closure,
+        that fails twice and then succeeds.
+\end{enumerate}
+
+% ---------------------------------------------------------------------
+\subsection{Architecture and Communication Studio}
+\label{ssec:l15-studio}
+
+\begin{studio}{an error-contract review}
+A teammate proposes this tool for the agent:
+\begin{lstlisting}
+def fetch_price(symbol, cache={}):
+    try:
+        if symbol not in cache:
+            cache[symbol] = http_get(f"/prices/{symbol}")
+        return cache[symbol]
+    except:
+        return None
+\end{lstlisting}
+Write a review of at most 200 words. Identify the three problems that
+today's lesson names (one in the signature, one in the \texttt{except}, one
+in the return value), explain what the agent loop and the model would
+experience because of each, and propose a corrected signature, error
+hierarchy and docstring. Begin with what the code gets right.
+\end{studio}
+
+\begin{studio}{a dependency decision}
+Write ADR-003, \emph{Dependency management for the course projects}.
+Compare three options: no virtual environment (install globally), a
+virtual environment with a hand-written \texttt{requirements.txt} listing
+only direct dependencies, and a virtual environment with a full
+\texttt{pip freeze}. Evaluate them for reproducibility, ease of upgrade,
+and cross-platform use (remember \texttt{colorama}). State your decision
+and the condition that would make you switch to a dedicated lock-file tool.
+\end{studio}
+
+\begin{studio}{the two-minute explanation}
+A colleague says: ``Writing tests doubles the work. I test by running the
+program.'' Answer in two minutes using two pieces of evidence from today:
+the planted bug in Step~\ref{step:l15-fail}, found in 0.18 seconds with the
+exact failing input; and the secret-value test, which protects a promise
+nobody would think to check by hand. Acknowledge the real cost of tests
+before arguing for them. Assess yourself with the rubric from Lesson~1.1.
+\end{studio}
+
+% ---------------------------------------------------------------------
+\subsection{Lesson Summary}
+\begin{itemize}
+  \item A function is a contract: signature, type hints, docstring, result
+        and the errors it raises. Use keyword-only options, and
+        \texttt{None} instead of mutable defaults.
+  \item Names resolve Local, Enclosing, Global, Built-in; assigning makes a
+        name local. Functions are objects: closures keep their environment,
+        and decorators can build a tool registry.
+  \item Exceptions unwind the stack to the nearest matching handler. Catch
+        narrowly, never bare; translate low-level errors into your own
+        hierarchy, chain them with \texttt{from}, annotate with
+        \texttt{add\_note}, and write messages a model can act on.
+  \item A virtual environment is a directory with its own site-packages,
+        detected through \texttt{pyvenv.cfg}; activation only edits PATH.
+        Commit \texttt{requirements.txt}, never \texttt{.venv}.
+  \item pytest tests are plain functions with \texttt{assert};
+        parametrise cases, test the error paths, isolate tests with fixtures,
+        and watch every test fail once.
+  \item Type hints are ignored at run time but checked by mypy, which finds
+        bugs such as an unhandled \texttt{None} before the code runs.
+\end{itemize}
+
+\subsection{Self-Check}
+\begin{enumerate}[label=\textbf{S\arabic*.}]
+  \item Why does \texttt{def add(item, items=[])} leak data between calls,
+        and what is the standard fix?
+  \item In \texttt{def search(query, *, limit=5)}, what does the \texttt{*}
+        do, and why is that useful?
+  \item Why does \texttt{except Exception} not catch Ctrl+C, and why is
+        that the right design?
+  \item What is the difference between \texttt{raise NewError(...) from exc}
+        and \texttt{raise NewError(...) from None}, and when would you use
+        each?
+  \item How does a Python process know it is running in a virtual
+        environment, and what does activation change?
+  \item Why is \texttt{.venv} never committed, and what is committed
+        instead?
+  \item In Step~\ref{step:l15-fail}, why did the case \texttt{1h0m5s} still
+        pass with the planted bug?
+  \item What do the \texttt{tmp\_path}, \texttt{capsys} and
+        \texttt{monkeypatch} fixtures each provide, and what property of a
+        test suite do they protect?
+\end{enumerate}
+
+\subsubsection*{Answers}
+\begin{enumerate}[label=\textbf{S\arabic*.}]
+  \item The default list is created once, when \texttt{def} runs, and
+        shared by every call that omits the argument. Use
+        \texttt{items=None} and create a new list inside the function.
+  \item Parameters after it are keyword-only, so callers must write
+        \texttt{limit=2}; calls document themselves and parameters can be
+        reordered safely.
+  \item \texttt{KeyboardInterrupt} derives from \texttt{BaseException}, not
+        \texttt{Exception}, so handlers for program errors do not prevent the
+        user (or \texttt{sys.exit}) from stopping the program.
+  \item \texttt{from exc} records the original as \texttt{\_\_cause\_\_} and
+        shows both tracebacks: use it when the cause helps debugging.
+        \texttt{from None} hides it: use it when the original is an
+        implementation detail, such as an internal \texttt{KeyError}.
+  \item The interpreter finds \texttt{pyvenv.cfg} next to its executable (or
+        one directory up) and sets \texttt{sys.prefix} to the environment
+        while \texttt{sys.base\_prefix} keeps the base installation.
+        Activation only changes the shell: PATH, \texttt{VIRTUAL\_ENV} and the
+        prompt.
+  \item It holds absolute paths and platform-specific binaries and can be
+        rebuilt in seconds. Commit \texttt{requirements.txt} (and
+        \texttt{pyproject.toml}), which say how to rebuild it.
+  \item Zero minutes multiplied by the wrong factor is still zero, so the
+        bug did not change that case's result. A test detects only bugs that
+        change its output.
+  \item A fresh temporary directory, captured stdout and stderr, and
+        reversible changes to environment variables and attributes. They
+        protect isolation: tests do not depend on each other, on order, or
+        on the machine.
+\end{enumerate}
+
+\subsection{Deliverables for Today}
+\begin{itemize}
+  \item The \texttt{week1} package, \texttt{tests/} (30 passing tests),
+        \texttt{pyproject.toml}, \texttt{requirements.txt} and
+        \texttt{README.md}, merged into \texttt{main} and pushed;
+        \texttt{.venv} not committed; mypy clean.
+  \item The error-contract review and ADR-003 under \texttt{docs/}, and your
+        two-minute explanation with a self-assessment.
+\end{itemize}
+
+\subsection{Further Reading}
+\begin{itemize}
+  \item The pytest documentation~\cite{pytestdocs}, especially ``How to use
+        fixtures'' and ``How to parametrize fixtures and test functions''.
+  \item The Python documentation on virtual
+        environments~\cite{pydocs_venv} and PEP 405~\cite{pep405}, which
+        explains the design.
+  \item The tutorial on errors and exceptions and the built-in exception
+        hierarchy~\cite{pydocs_exceptions}; PEP 3134~\cite{pep3134} and
+        PEP 678~\cite{pep678} on chaining and notes.
+  \item Meyer~\cite{meyer1992contract}, the original argument for contracts,
+        and Beck~\cite{beck2002tdd}, for the test-first discipline.
+\end{itemize}

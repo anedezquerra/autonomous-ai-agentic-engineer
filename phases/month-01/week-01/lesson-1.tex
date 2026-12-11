@@ -1,0 +1,1129 @@
+% =====================================================================
+% Lesson 1.1 (Monday) -- How Programs Run: Shell, Processes and the
+% Python Interpreter.  All outputs were produced by running the code shown
+% (CPython 3.13.10, Windows 11, PowerShell 7.6, Git Bash); machine-specific
+% paths are replaced with C:\labs\week1-lab.
+% =====================================================================
+\section{Lesson 1.1 (Monday): How Programs Run}
+\label{sec:lesson-1-1}
+
+\begin{lessonoutcomes}
+After this lesson you can:
+\begin{enumerate}[label=\arabic*.,nosep]
+  \item Distinguish a \emph{program} from a \emph{process} and name the
+        five things every process carries: arguments, working directory,
+        environment, standard streams and exit code.
+  \item Navigate a file system from PowerShell and bash using absolute and
+        relative paths, and quote paths safely.
+  \item Redirect and pipe standard streams, and read a program's exit code
+        in both shells.
+  \item Explain how a shell finds a command through \texttt{PATH}, and
+        diagnose ``wrong Python'' problems.
+  \item Describe the CPython pipeline (source, tokens, AST, bytecode,
+        evaluation loop) and inspect it with \texttt{ast} and \texttt{dis}.
+  \item Write a command-line program with a documented interface contract:
+        inputs, outputs and exit codes.
+\end{enumerate}
+\end{lessonoutcomes}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}l c X@{}}
+\toprule
+\textbf{Part} & \textbf{Time} & \textbf{Content}\\
+\midrule
+A. Concepts & 60 min & Sections \ref{ssec:l11-processes}--\ref{ssec:l11-script}\\
+B. Guided lab & 150 min & Section \ref{ssec:l11-lab}: build \texttt{sysprobe}\\
+C. Studio & 30 min & Section \ref{ssec:l11-studio}: context diagram, interface contract, two-minute talk\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{whyagents}
+An agent that ``calls a tool'' very often starts another process: a Git
+command, a test runner, a script in a sandbox. It reads its API keys from
+environment variables, writes results to standard output and diagnostics to
+standard error, and decides whether a tool call succeeded from its exit
+code. In Month~5 you will isolate those processes in Docker containers. The
+vocabulary of this lesson (process, environment, stream, exit code) is the
+vocabulary of every agent runtime, sandbox and tool protocol in the course.
+\end{whyagents}
+
+% ---------------------------------------------------------------------
+\subsection{Programs and Processes}
+\label{ssec:l11-processes}
+
+A computer is a stack of layers. At the bottom is hardware: processor,
+memory, disks, network cards. Directly above it sits the \emph{operating
+system kernel} (Windows NT, Linux, the XNU kernel of macOS), the only
+software allowed to talk to hardware directly. Everything else (your
+editor, your browser, Python itself) asks the kernel for services through
+\emph{system calls}: open this file, allocate this memory, start that
+program.
+
+\begin{definition}{Program and process}
+A \textbf{program} is a file containing instructions, such as
+\texttt{python.exe} or \texttt{git}. A \textbf{process} is one running
+instance of a program, created by the kernel, with its own memory and its
+own identity (a \emph{process ID}, or PID). One program can have many
+processes at once: open three terminals, start Python in each, and you
+have three Python processes running the same program.
+\end{definition}
+
+When the kernel creates a process it equips it with five things you will
+use constantly:
+
+\begin{enumerate}
+  \item \textbf{Arguments} (\texttt{argv}): the list of words the process
+        was started with. For \texttt{python sysprobe.py DEMO\_TOKEN} the
+        Python program receives three words; your script will see the last
+        two in \texttt{sys.argv}.
+  \item \textbf{Working directory} (cwd): the folder that relative paths
+        are resolved against. It is inherited from whoever started the
+        process, which is why the same command can work in one folder and
+        fail in another.
+  \item \textbf{Environment}: a set of \texttt{NAME=value} text pairs,
+        copied from the parent process. Configuration and secrets travel
+        here.
+  \item \textbf{Standard streams}: three pre-opened channels, standard
+        input (stdin, number 0), standard output (stdout, 1) and standard
+        error (stderr, 2).
+  \item \textbf{Exit code}: a number the process hands back to its parent
+        when it ends. By universal convention, \texttt{0} means success and
+        anything else means failure.
+\end{enumerate}
+
+Figure~\ref{fig:l11-process} shows these pieces for the program you will
+build in the lab.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=10mm and 16mm]
+  \node[node,minimum width=40mm,minimum height=16mm] (proc)
+    {\textbf{Process}\\\texttt{python sysprobe.py}\\[2pt]
+     \footnotesize PID \textbullet\ argv \textbullet\ cwd \textbullet\ environment};
+  \node[ext,left=of proc] (in) {keyboard,\\file or pipe};
+  \node[ext,right=of proc,yshift=9mm] (out) {terminal,\\file or pipe};
+  \node[ext,right=of proc,yshift=-9mm] (err) {terminal\\or log file};
+  \node[node,below=14mm of proc,fill=orange!10,minimum width=40mm] (shell)
+    {\textbf{Shell} (parent process)};
+  \draw[flow] (in) -- node[lbl,above]{stdin (0)} (proc);
+  \draw[flow] (proc.east |- out) -- node[lbl,above]{stdout (1)} (out);
+  \draw[flow] (proc.east |- err) -- node[lbl,below]{stderr (2)} (err);
+  \draw[flow] ([xshift=-10mm]shell.north) -- node[lbl,left]{starts, passes argv, cwd, env}
+    ([xshift=-10mm]proc.south);
+  \draw[flow] ([xshift=10mm]proc.south) -- node[lbl,right]{exit code}
+    ([xshift=10mm]shell.north);
+\end{tikzpicture}
+\caption{What a process receives from its parent and gives back.}
+\label{fig:l11-process}
+\end{figure}
+
+\subsection{Files, Directories and Paths}
+\label{ssec:l11-paths}
+
+Files live in a tree of directories (folders). A \emph{path} names a
+location in that tree.
+
+\begin{definition}{Absolute and relative paths}
+An \textbf{absolute path} starts at the root of the tree and means the same
+thing from anywhere: \texttt{C:\textbackslash labs\textbackslash
+week1-lab\textbackslash sysprobe.py} on Windows,
+\texttt{/home/ada/labs/week1-lab/sysprobe.py} on Linux. A \textbf{relative
+path} is interpreted from the current working directory:
+\texttt{sysprobe.py}, \texttt{.\textbackslash notes}, \texttt{../data}.
+The single dot \texttt{.} means ``this directory''; the double dot
+\texttt{..} means ``the parent directory''.
+\end{definition}
+
+Windows and POSIX systems (Linux, macOS) differ in surface details that
+matter for portable code:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}l X X@{}}
+\toprule
+& \textbf{Windows} & \textbf{Linux / macOS}\\
+\midrule
+Root & One per drive: \texttt{C:\textbackslash}, \texttt{D:\textbackslash} & A single root: \texttt{/}\\
+Separator & \texttt{\textbackslash} (most tools also accept \texttt{/}) & \texttt{/}\\
+Case & Case-insensitive: \texttt{Notes.md} = \texttt{notes.md} & Case-sensitive: two different files\\
+Home folder & \texttt{C:\textbackslash Users\textbackslash <name>} & \texttt{/home/<name>} or \texttt{/Users/<name>}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Python's standard library hides most of these differences: the
+\texttt{pathlib} module builds correct paths on every system, and you will
+use it from Wednesday on. Hard-coding \texttt{"data\textbackslash\textbackslash
+file.txt"} is one of the commonest reasons a script works on its author's
+laptop and fails in a Linux container.
+
+\begin{pitfall}{Spaces in paths}
+A shell splits a command line into words at spaces. The command
+\texttt{cd C:\textbackslash Training\textbackslash Autonomous AI Agentic
+Engineer} is read as \texttt{cd} plus four separate words and fails.
+Quote any path that contains spaces:
+\texttt{cd "C:\textbackslash Training\textbackslash Autonomous AI Agentic
+Engineer"}. Better still, keep code in folders without spaces. Many build
+tools, and some scripts you will download, do not quote correctly.
+\end{pitfall}
+
+\subsection{The Shell: Commands, Arguments and Options}
+\label{ssec:l11-shell}
+
+A \emph{shell} is itself a program. It reads a line you type, splits it
+into words, finds the program named by the first word, and asks the kernel
+to start it as a child process with the remaining words as arguments. This
+course uses two shells: \textbf{PowerShell 7} on Windows and \textbf{bash}
+(Git Bash on Windows, the default shell on most Linux systems). Learn both:
+servers, containers and CI pipelines almost always run bash, while many
+enterprise desktops run PowerShell.
+
+A command line has a regular anatomy:
+\begin{shellcode}[anatomy of a command]
+git   log         --oneline     -n 5
+^     ^           ^             ^
+|     |           |             option with a value (show 5 commits)
+|     |           flag: a long option that switches a behaviour on
+|     subcommand: which action of the program to run
+program: found through PATH (Section 1.1.5)
+\end{shellcode}
+
+Long options start with two dashes (\texttt{--oneline}), short options
+with one (\texttt{-n}). These are conventions, not rules enforced by the
+operating system; each program parses its own arguments, which is why
+PowerShell's own commands use a different style
+(\texttt{Get-ChildItem -Recurse}).
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}X l l@{}}
+\toprule
+\textbf{Task} & \textbf{PowerShell} & \textbf{bash}\\
+\midrule
+Show the current directory & \texttt{Get-Location} (alias \texttt{pwd}) & \texttt{pwd}\\
+List a directory & \texttt{Get-ChildItem} (alias \texttt{ls}) & \texttt{ls -la}\\
+Change directory & \texttt{Set-Location path} (alias \texttt{cd}) & \texttt{cd path}\\
+Create a directory & \texttt{New-Item -ItemType Directory name} & \texttt{mkdir -p name}\\
+Show a file & \texttt{Get-Content file} (alias \texttt{cat}) & \texttt{cat file}\\
+Copy, move & \texttt{Copy-Item}, \texttt{Move-Item} & \texttt{cp}, \texttt{mv}\\
+Delete a file & \texttt{Remove-Item file} & \texttt{rm file}\\
+Find a command & \texttt{Get-Command python -All} & \texttt{which -a python}\\
+Read a variable & \texttt{\$env:PATH} & \texttt{echo "\$PATH"}\\
+Set a variable (session) & \texttt{\$env:NAME = "value"} & \texttt{export NAME=value}\\
+Previous exit code & \texttt{\$LASTEXITCODE} & \texttt{echo \$?}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{practice}{Know which shell you are in}
+Many confusing errors come from typing a bash command into PowerShell or
+the reverse. PowerShell provides aliases such as \texttt{ls} and
+\texttt{cat}, but they run PowerShell commands with different options:
+\texttt{ls -la} fails in PowerShell. In shared documentation, always label
+each command block with its shell, as this book does.
+\end{practice}
+
+\subsection{Standard Streams, Redirection, Pipes and Exit Codes}
+\label{ssec:l11-streams}
+
+The three standard streams are what make small programs composable. A
+program that reads stdin and writes stdout knows nothing about keyboards,
+screens or files; the shell decides where each stream is connected.
+
+\begin{definition}{Redirection and pipe}
+\textbf{Redirection} connects a stream to a file: \texttt{>} sends stdout
+to a file (overwriting it), \texttt{>>} appends, \texttt{2>} sends stderr,
+and \texttt{2>\&1} sends stderr wherever stdout currently goes. A
+\textbf{pipe}, written \texttt{|}, connects the stdout of one process to
+the stdin of the next, so two programs run as a pipeline.
+\end{definition}
+
+The separation of stdout and stderr is a design decision with a clear
+purpose: \emph{stdout carries the result, stderr carries diagnostics}.
+When a user writes \texttt{tool > result.txt}, error messages still appear
+on the screen instead of being hidden inside the result file. Programs that
+mix the two make every downstream consumer, including an LLM agent parsing
+a tool's output, more fragile.
+
+The exit code completes the contract. Shells use it for control flow:
+\texttt{a \&\& b} runs \texttt{b} only if \texttt{a} succeeded, and
+\texttt{a || b} runs \texttt{b} only if \texttt{a} failed. CI systems fail
+a build when a step exits non-zero. POSIX keeps only the low 8 bits, so
+codes range from 0 to 255; Windows allows 32-bit codes. Common conventions
+are \texttt{0} for success, \texttt{1} for a general failure and \texttt{2}
+for incorrect usage (Python's \texttt{argparse} module, which you will meet
+later this week, uses \texttt{2} for invalid arguments).
+
+\begin{pitfall}{Reading the exit code in PowerShell}
+In bash, \texttt{\$?} holds the last exit code as a number. In
+PowerShell, \texttt{\$?} is only \texttt{True} or \texttt{False} and is
+overwritten by every command, including the line that prints it. Read the
+exit code of an external program such as \texttt{python} from
+\texttt{\$LASTEXITCODE}. The \texttt{\&\&} and \texttt{||} operators exist
+in PowerShell 7 but not in the older Windows PowerShell 5.1.
+\end{pitfall}
+
+\begin{pitfall}{PowerShell has no \texttt{<} input redirection}
+\texttt{python upper.py < names.txt} works in bash but is an error in
+PowerShell, which reserves \texttt{<}. Pipe the file instead:
+\texttt{Get-Content names.txt | python upper.py}. Also note that Windows
+PowerShell 5.1 writes files created with \texttt{>} as UTF-16, which many
+tools cannot read; PowerShell 7 writes UTF-8.
+\end{pitfall}
+
+\subsection{Environment Variables and \texttt{PATH}}
+\label{ssec:l11-env}
+
+Environment variables are inherited \emph{by copy}. A child process
+receives a snapshot of its parent's environment; if the child changes a
+variable, the parent never sees the change. This is why setting a variable
+inside a Python script does not change your shell, and why a variable set
+in one terminal window is invisible in another.
+
+The most important variable is \texttt{PATH}: an ordered list of
+directories, separated by \texttt{;} on Windows and \texttt{:} on POSIX.
+When you type \texttt{python}, the shell searches those directories in
+order and runs the \emph{first} match. (On Windows the variable
+\texttt{PATHEXT} adds the extensions to try, such as \texttt{.EXE}.) Two
+Pythons on one machine are normal; using the wrong one by accident is the
+single most common setup failure in this course.
+
+\begin{shellcode}[PowerShell: every python on PATH, in search order]
+Get-Command python -All | Select-Object -ExpandProperty Source
+\end{shellcode}
+\begin{terminal}[output on the author's machine]
+C:\Program Files\Python313\python.exe
+C:\Users\<name>\AppData\Local\Microsoft\WindowsApps\python.exe
+\end{terminal}
+
+The first entry is the real interpreter, so \texttt{python} runs it. The
+second is a Windows \emph{App Execution Alias}: a stub that opens the
+Microsoft Store if no other Python is found first. If typing
+\texttt{python} opens the Store, the real interpreter is missing from
+\texttt{PATH} or listed after the stub. Re-run the python.org installer
+with \emph{Add python.exe to PATH}, or turn the alias off under
+\emph{App execution aliases} in Windows Settings. In bash, use
+\texttt{which -a python} (or \texttt{python3} on many Linux systems).
+
+\begin{shellcode}[set a variable for this session only]
+# PowerShell
+$env:DEMO_TOKEN = "example-value"
+Remove-Item Env:DEMO_TOKEN          # remove it again
+
+# bash
+export DEMO_TOKEN=example-value
+unset DEMO_TOKEN
+DEMO_TOKEN=example-value python sysprobe.py DEMO_TOKEN   # one command only
+\end{shellcode}
+
+\begin{practice}{Configuration and secrets belong in the environment}
+The Twelve-Factor App methodology~\cite{wiggins12factor} recommends that
+deployment configuration (endpoints, credentials, feature switches) be
+read from environment variables rather than written in code. Code is
+shared, versioned and copied; credentials must not be. Every LLM-provider
+key you use in this course will be read from the environment, and code
+will check only that a key \emph{is present}, never print its value.
+Printing a secret ``just to debug'' puts it into terminal history, CI logs
+and screenshots.
+\end{practice}
+
+\subsection{What Python Actually Is}
+\label{ssec:l11-python}
+
+``Python'' names two things. The \emph{language} is a specification: the
+grammar and meaning of Python code. An \emph{implementation} is a program
+that runs code written in that language. The reference implementation,
+which you installed, is \textbf{CPython}, written in C. Others exist (for
+example PyPy, which compiles hot code to machine code at run time), but
+this course uses CPython throughout.
+
+CPython does not execute your text directly. It runs it through a
+pipeline (Figure~\ref{fig:l11-pipeline}) whose front half is the classic
+structure of a compiler~\cite{aho2006compilers}.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=14mm,lbl/.append style={font=\scriptsize}]
+  \node[node] (src) {Source\\\texttt{.py} text};
+  \node[node,right=of src] (tok) {Tokens};
+  \node[node,right=of tok] (ast) {Abstract\\syntax tree};
+  \node[node,right=of ast] (bc) {Bytecode\\(code object)};
+  \node[node,right=of bc,fill=orange!10] (vm) {Evaluation\\loop};
+  \draw[flow] (src) -- node[lbl,above]{tokenise} (tok);
+  \draw[flow] (tok) -- node[lbl,above]{parse} (ast);
+  \draw[flow] (ast) -- node[lbl,above]{compile} (bc);
+  \draw[flow] (bc) -- node[lbl,above]{execute} (vm);
+  \node[ext,below=8mm of bc] (pyc) {\texttt{\_\_pycache\_\_/*.pyc}};
+  \draw[flow,dashed] (bc) -- node[lbl,right]{cache (imported modules)} (pyc);
+\end{tikzpicture}
+\caption{How CPython turns source code into running behaviour.}
+\label{fig:l11-pipeline}
+\end{figure}
+
+\begin{enumerate}
+  \item The \textbf{tokeniser} cuts the text into tokens: names, numbers,
+        operators, indentation changes.
+  \item The \textbf{parser} checks the tokens against the grammar and
+        builds an \textbf{abstract syntax tree} (AST), a tree that records
+        the structure of the program. A \texttt{SyntaxError} is raised here,
+        before any line runs.
+  \item The \textbf{compiler} turns the AST into \textbf{bytecode}: compact
+        instructions for a virtual machine, stored in a \emph{code object}.
+        For modules you \texttt{import}, CPython caches the bytecode in
+        \texttt{\_\_pycache\_\_} folders as \texttt{.pyc} files so the next
+        run can skip the first three stages. The script you run directly is
+        not cached.
+  \item The \textbf{evaluation loop}, CPython's virtual machine, executes
+        the bytecode one instruction at a time.
+\end{enumerate}
+
+You can watch the first and third stages with two standard-library
+modules, \texttt{ast}~\cite{pydocs_ast} and \texttt{dis}~\cite{pydocs_dis}.
+Save this as \texttt{internals.py} (the line numbers matter for the
+output):
+
+\begin{lstlisting}
+import ast
+import dis
+
+
+def add_tax(price, rate):
+    return price * (1 + rate)
+
+
+print(ast.dump(ast.parse("total = price * 2"), indent=2))
+dis.dis(add_tax)
+\end{lstlisting}
+\begin{shellcode}[PowerShell or bash]
+python internals.py
+\end{shellcode}
+\begin{terminal}[output with CPython 3.13]
+Module(
+  body=[
+    Assign(
+      targets=[
+        Name(id='total', ctx=Store())],
+      value=BinOp(
+        left=Name(id='price', ctx=Load()),
+        op=Mult(),
+        right=Constant(value=2)))])
+  5           RESUME                   0
+
+  6           LOAD_FAST                0 (price)
+              LOAD_CONST               1 (1)
+              LOAD_FAST                1 (rate)
+              BINARY_OP                0 (+)
+              BINARY_OP                5 (*)
+              RETURN_VALUE
+\end{terminal}
+
+Read the tree from the top: the module contains one assignment whose
+target is the name \texttt{total}, being \emph{stored}, and whose value is
+a binary operation multiplying the name \texttt{price}, being
+\emph{loaded}, by the constant \texttt{2}. Nothing has been calculated;
+this is pure structure.
+
+\begin{underthehood}{a stack machine}
+CPython's virtual machine is a \emph{stack machine}. Instructions push
+values onto a stack and operators pop their operands from it. The bytecode
+of \texttt{add\_tax} reads: push \texttt{price}; push \texttt{1}; push
+\texttt{rate}; pop two values, add them, push the sum (\texttt{1 + rate});
+pop two values, multiply, push the product; return the top of the stack.
+Notice that the order of the instructions encodes the parentheses in the
+source. \texttt{RESUME} marks the start of the function for the
+interpreter's internal bookkeeping. The numbers at the left (5 and 6) are
+source line numbers. Bytecode is an implementation detail: instruction
+names change between Python versions, so your output on another version
+may differ, and code must never depend on it. What does not change is the
+model: \emph{source becomes structure, structure becomes instructions,
+instructions run on a virtual machine.}
+\end{underthehood}
+
+There are four ways to start the interpreter, and you will use all of them:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}l X@{}}
+\toprule
+\textbf{Command} & \textbf{What it does}\\
+\midrule
+\texttt{python} & Starts the interactive interpreter (REPL). Exit with \texttt{exit()}.\\
+\texttt{python file.py} & Runs a script; the file becomes the module named \texttt{\_\_main\_\_}.\\
+\texttt{python -c "code"} & Runs a short piece of code given on the command line.\\
+\texttt{python -m module} & Finds a module on the import path and runs it as a script, as in \texttt{python -m pip} and \texttt{python -m pytest}.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The REPL deserves a moment. Its name describes its algorithm:
+\textbf{R}ead a line, \textbf{E}valuate it, \textbf{P}rint the result,
+\textbf{L}oop. It is the first loop you meet in this course, and it has the
+same shape as an agent: take in an input, decide what it means, act,
+repeat. CPython 3.13 introduced a redesigned REPL with multi-line editing
+and colour. Use it to try any idea in seconds before writing it into a
+file.
+
+\begin{practice}{Prefer \texttt{python -m pip} over \texttt{pip}}
+\texttt{pip} on its own is found through \texttt{PATH} and may belong to a
+different Python than \texttt{python}. \texttt{python -m pip} runs the pip
+module of exactly the interpreter you named, so packages land where your
+code will look for them. Teams standardise on the \texttt{-m} form for
+\texttt{pip}, \texttt{pytest} and \texttt{venv} for this reason.
+\end{practice}
+
+\subsection{Anatomy of a Professional Command-Line Script}
+\label{ssec:l11-script}
+
+A ten-line script and a tool a team can rely on differ in structure more
+than in length. The skeleton below is the one this course uses for every
+command-line program.
+
+\begin{lstlisting}
+"""toolname: one-line description.
+
+Usage, inputs, outputs and exit codes are documented here.
+"""
+
+import sys
+
+EXIT_OK = 0
+
+
+def main(argv: list[str]) -> int:
+    """Do the work and return the process exit code."""
+    print("result goes to stdout")
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+\end{lstlisting}
+
+\begin{description}[leftmargin=!,labelwidth=2.4cm,font=\normalfont\bfseries]
+  \item[Lines 1--4] A \emph{module docstring}. It is the program's manual:
+        \texttt{help()} and documentation tools read it, and the lab prints
+        it for \texttt{--help}.
+  \item[Line 6] Imports come first, standard library before third-party.
+  \item[Line 8] Constants are named in capitals. Naming the exit codes turns
+        magic numbers into a documented contract.
+  \item[Lines 11--14] All work happens in a function with type hints.
+        \texttt{main} receives the arguments as a parameter instead of
+        reading \texttt{sys.argv} directly, and returns the exit code
+        instead of calling \texttt{sys.exit} itself. Both choices make it
+        testable: a test can call \texttt{main(["--help"])} and check the
+        returned number without starting a process.
+  \item[Lines 17--18] Every module has a \texttt{\_\_name\_\_}. When the file
+        is run as a script it is \texttt{"\_\_main\_\_"}; when it is imported
+        it is the module's name. The guard therefore runs \texttt{main} only
+        when the file is executed, so other code (and tests) can import its
+        functions safely. \texttt{sys.argv[0]} is the script's path, so the
+        program passes only the real arguments, \texttt{sys.argv[1:]}.
+        \texttt{sys.exit} hands the returned number to the operating system
+        as the exit code.
+\end{description}
+
+% ---------------------------------------------------------------------
+\subsection{Guided Lab 1.1: Build \texttt{sysprobe}}
+\label{ssec:l11-lab}
+\startlab
+
+\textbf{Goal.} Build \texttt{sysprobe}, a command-line tool that reports
+facts about the Python process running it, checks that the machine meets
+the course requirements, and verifies that named environment variables are
+set without revealing their values. You will use it at the start of every
+later lab, and its structure (documented contract, stdout for results,
+stderr for problems, meaningful exit codes) is the template for every tool
+your agents will call.
+
+\textbf{Final behaviour.}
+\begin{itemize}[nosep]
+  \item \texttt{python sysprobe.py} prints a report and exits 0 when the
+        machine is ready.
+  \item \texttt{python sysprobe.py NAME [NAME ...]} also requires each
+        named environment variable to be set.
+  \item Problems are printed to stderr, prefixed \texttt{ERROR:}, and the
+        exit code is 1.
+  \item Unknown options print a usage error and exit with 2;
+        \texttt{--help} prints the documentation and exits 0.
+\end{itemize}
+
+\labstep{Create the lab folder and confirm the toolchain}
+\begin{shellcode}[PowerShell]
+New-Item -ItemType Directory C:\labs\week1-lab
+Set-Location C:\labs\week1-lab
+python --version
+git --version
+\end{shellcode}
+\begin{shellcode}[bash]
+mkdir -p ~/labs/week1-lab && cd ~/labs/week1-lab
+python --version     # or python3 --version
+git --version
+\end{shellcode}
+
+\begin{checkpoint}
+\texttt{python --version} prints \texttt{Python 3.11} or newer and
+\texttt{git --version} prints a version. If either says the command is not
+recognised, or \texttt{python} opens the Microsoft Store, go to the
+troubleshooting table at the end of the lab before continuing.
+\end{checkpoint}
+
+\labstep{Write the skeleton and test the exit code}
+Create \texttt{sysprobe.py} in your editor with the skeleton from
+Section~\ref{ssec:l11-script}, changing the docstring's first line to
+\texttt{sysprobe: report facts about the Python process running this
+file.} Run it and read the exit code:
+
+\begin{shellcode}[PowerShell]
+python sysprobe.py
+$LASTEXITCODE
+\end{shellcode}
+\begin{shellcode}[bash]
+python sysprobe.py
+echo $?
+\end{shellcode}
+
+Now change \texttt{return EXIT\_OK} to \texttt{return 3}, run again and
+read the code again. You have just controlled what the operating system
+reports about your program. Change it back.
+
+\labstep{Collect the report}
+Add the imports and the first two functions. \texttt{sys.prefix} points to
+the environment the interpreter is running in and
+\texttt{sys.base\_prefix} to the installation it came from; they differ
+only inside a virtual environment, which you will create on
+Friday~\cite{pydocs_sys}. \texttt{shutil.which} performs the same
+\texttt{PATH} search as your shell.
+
+\begin{lstlisting}
+import os
+import platform
+import shutil
+import sys
+
+
+def in_virtualenv() -> bool:
+    """True when running inside a virtual environment created by venv."""
+    return sys.prefix != sys.base_prefix
+
+
+def report() -> list[str]:
+    """Collect facts about this process as 'label : value' lines."""
+    git_path = shutil.which("git") or "NOT FOUND"
+    return [
+        f"python_version : {platform.python_version()}",
+        f"implementation : {platform.python_implementation()}",
+        f"executable     : {sys.executable}",
+        f"virtualenv     : {'yes' if in_virtualenv() else 'no'}",
+        f"os             : {platform.system()} {platform.release()}",
+        f"cwd            : {os.getcwd()}",
+        f"git            : {git_path}",
+    ]
+\end{lstlisting}
+
+In \texttt{main}, replace the placeholder \texttt{print} with a loop that
+prints each line of \texttt{report()}, then run the program.
+
+\begin{terminal}[python sysprobe.py (Windows example; your paths will differ)]
+python_version : 3.13.10
+implementation : CPython
+executable     : C:\Program Files\Python313\python.exe
+virtualenv     : no
+os             : Windows 11
+cwd            : C:\labs\week1-lab
+git            : C:\Program Files\Git\cmd\git.EXE
+\end{terminal}
+
+\begin{checkpoint}
+The \texttt{executable} line must name the same interpreter that
+\texttt{Get-Command python} (or \texttt{which python}) listed first. If it
+does not, you have two Pythons and are running a different one from the
+one you think. Now run the program from a different folder, for example
+\texttt{python C:\textbackslash labs\textbackslash week1-lab\textbackslash
+sysprobe.py} from your home folder, and watch the \texttt{cwd} line change
+while the script stays the same.
+\end{checkpoint}
+
+\labstep{Add checks that report to stderr}
+Add the constants and the environment-variable helper, then extend
+\texttt{main} so that it collects problems and reports them on stderr.
+
+\begin{lstlisting}
+MIN_VERSION = (3, 11)
+EXIT_OK = 0
+EXIT_CHECK_FAILED = 1
+EXIT_USAGE = 2
+
+
+def missing_env_vars(names: list[str]) -> list[str]:
+    """Return the names that are not set. Never return their values."""
+    return [name for name in names if not os.environ.get(name)]
+\end{lstlisting}
+\begin{lstlisting}
+    problems: list[str] = []
+    if sys.version_info < MIN_VERSION:
+        problems.append("Python 3.11 or newer is required")
+    if shutil.which("git") is None:
+        problems.append("git was not found on PATH")
+    for name in missing_env_vars(argv):
+        problems.append(f"environment variable not set: {name}")
+
+    for problem in problems:
+        print(f"ERROR: {problem}", file=sys.stderr)
+    return EXIT_CHECK_FAILED if problems else EXIT_OK
+\end{lstlisting}
+
+\texttt{sys.version\_info} is a tuple such as \texttt{(3, 13, 10, 'final',
+0)}, and Python compares tuples element by element, so
+\texttt{sys.version\_info < (3, 11)} is exactly ``older than 3.11''.
+\texttt{os.environ.get(name)} returns \texttt{None} for a missing variable,
+and the \texttt{not} also treats an empty value as missing.
+
+\begin{shellcode}[PowerShell]
+python sysprobe.py DEMO_TOKEN
+$LASTEXITCODE
+\end{shellcode}
+\begin{terminal}[output: the report, then the error, then the exit code]
+python_version : 3.13.10
+...
+git            : C:\Program Files\Git\cmd\git.EXE
+ERROR: environment variable not set: DEMO_TOKEN
+1
+\end{terminal}
+
+\labstep{Satisfy the check without exposing the value}
+\begin{shellcode}[PowerShell]
+$env:DEMO_TOKEN = "example-value"
+python sysprobe.py DEMO_TOKEN > $null
+$LASTEXITCODE                       # 0
+Remove-Item Env:DEMO_TOKEN
+\end{shellcode}
+\begin{shellcode}[bash]
+DEMO_TOKEN=example-value python sysprobe.py DEMO_TOKEN > /dev/null
+echo $?                             # 0
+\end{shellcode}
+
+The exit code is now 0 and the value \texttt{example-value} appears nowhere
+in the output. \texttt{> \$null} (PowerShell) and \texttt{> /dev/null}
+(bash) discard stdout; you kept only the information you needed, the exit
+code. Notice that the bash form sets the variable for that one command
+only, which is the safest way to pass a secret to a single process.
+
+\labstep{Reject invalid usage}
+Add a help option and a usage error at the top of \texttt{main}:
+
+\begin{lstlisting}
+    if "-h" in argv or "--help" in argv:
+        print(__doc__)
+        return EXIT_OK
+    options = [arg for arg in argv if arg.startswith("-")]
+    if options:
+        print(f"usage error: unknown option {options[0]}", file=sys.stderr)
+        return EXIT_USAGE
+\end{lstlisting}
+\begin{terminal}[output of \texttt{python sysprobe.py --verbose}, then the exit code]
+usage error: unknown option --verbose
+2
+\end{terminal}
+
+Three different exit codes now carry three different meanings: ready (0),
+not ready (1), and ``you called me wrongly'' (2). A caller, whether a CI
+pipeline or an agent, can react differently to each without parsing any
+text.
+
+\labstep{Separate the streams and explain the order}
+Send stdout and stderr to different files and inspect them:
+
+\begin{shellcode}[bash (PowerShell 7 accepts the same redirections)]
+python sysprobe.py DEMO_TOKEN > out.txt 2> err.txt
+cat err.txt
+\end{shellcode}
+\begin{terminal}
+ERROR: environment variable not set: DEMO_TOKEN
+\end{terminal}
+
+\texttt{out.txt} holds the seven report lines and \texttt{err.txt} holds
+only the error. Now send both streams to the same file:
+
+\begin{shellcode}[bash]
+python sysprobe.py DEMO_TOKEN > all.txt 2>&1
+head -2 all.txt
+\end{shellcode}
+\begin{terminal}
+ERROR: environment variable not set: DEMO_TOKEN
+python_version : 3.13.10
+\end{terminal}
+
+The error is now \emph{first}, although the program printed it
+\emph{last}. Nothing is wrong with the program; you have met buffering.
+
+\begin{underthehood}{why the error jumped the queue}
+Writing to the operating system is expensive, so Python collects output in
+a memory buffer and writes it in chunks. The documentation of the
+\texttt{sys} module~\cite{pydocs_sys} states the policy: when stdout is
+interactive (a terminal) it is \emph{line-buffered}, flushed at every
+newline; otherwise (a file or pipe) it is \emph{block-buffered}, flushed
+only when the buffer fills or the program exits. Since Python 3.9, stderr
+is line-buffered even when it is not interactive. In your terminal both
+streams were flushed line by line, so the order looked natural. Redirected
+to a file, the seven report lines waited in the stdout buffer until exit,
+while the error line went out immediately.
+\end{underthehood}
+
+Confirm the explanation by switching buffering off with the \texttt{-u}
+option:
+
+\begin{shellcode}[bash]
+python -u sysprobe.py DEMO_TOKEN > all.txt 2>&1
+head -2 all.txt; tail -1 all.txt
+\end{shellcode}
+\begin{terminal}
+python_version : 3.13.10
+implementation : CPython
+ERROR: environment variable not set: DEMO_TOKEN
+\end{terminal}
+
+\begin{practice}{Unbuffered output in containers and agent runtimes}
+Services that run in containers usually have their stdout collected by a
+log system rather than shown in a terminal, so their output is
+block-buffered. A crash can then lose the last lines, the very ones you
+need. Teams set the environment variable \texttt{PYTHONUNBUFFERED=1} in
+container images, or flush explicitly with \texttt{print(...,
+flush=True)} where ordering matters. You will see this line in the
+Dockerfiles of Month 4.
+\end{practice}
+
+\labstep{Use the exit code to drive the shell}
+\begin{shellcode}[bash, or PowerShell 7]
+python sysprobe.py > /dev/null && echo ready || echo "not ready"
+python sysprobe.py DEMO_TOKEN > /dev/null 2>&1 && echo ready || echo "not ready"
+\end{shellcode}
+\begin{terminal}
+ready
+not ready
+\end{terminal}
+In PowerShell 7, write \texttt{\$null} instead of \texttt{/dev/null} and
+\texttt{*> \$null} instead of \texttt{> /dev/null 2>\&1}. This is exactly
+how a CI pipeline or a setup script will use \texttt{sysprobe}: no one
+reads its text; everyone trusts its exit code.
+
+\labstep{Read standard input: a filter program}
+Programs that read stdin and write stdout are called \emph{filters}.
+Create \texttt{upper.py}:
+
+\begin{lstlisting}
+"""upper.py: copy standard input to standard output in upper case."""
+
+import sys
+
+count = 0
+for line in sys.stdin:
+    sys.stdout.write(line.upper())
+    count += 1
+print(f"processed {count} lines", file=sys.stderr)
+\end{lstlisting}
+\begin{shellcode}[bash]
+printf "ada\nalan\ngrace\n" | python upper.py 2> /dev/null
+\end{shellcode}
+\begin{shellcode}[PowerShell]
+"ada", "alan", "grace" | python upper.py
+\end{shellcode}
+\begin{terminal}[output (bash form)]
+ADA
+ALAN
+GRACE
+\end{terminal}
+
+The result travels on stdout and the line count on stderr, so you can pipe
+the result onward (\texttt{| sort}) and still see the diagnostics, or
+discard the diagnostics as above without touching the result.
+
+\subsubsection*{The Complete Program}
+\begin{lstlisting}
+"""sysprobe: report facts about the Python process running this file.
+
+Usage:
+    python sysprobe.py [VAR_NAME ...]
+
+Each VAR_NAME is an environment variable that must be set. Values are
+never printed, only whether each variable is present.
+
+Exit codes:
+    0  all checks passed
+    1  at least one check failed (details on stderr)
+    2  invalid command-line usage
+"""
+
+import os
+import platform
+import shutil
+import sys
+
+MIN_VERSION = (3, 11)
+EXIT_OK = 0
+EXIT_CHECK_FAILED = 1
+EXIT_USAGE = 2
+
+
+def in_virtualenv() -> bool:
+    """True when running inside a virtual environment created by venv."""
+    return sys.prefix != sys.base_prefix
+
+
+def report() -> list[str]:
+    """Collect facts about this process as 'label : value' lines."""
+    git_path = shutil.which("git") or "NOT FOUND"
+    return [
+        f"python_version : {platform.python_version()}",
+        f"implementation : {platform.python_implementation()}",
+        f"executable     : {sys.executable}",
+        f"virtualenv     : {'yes' if in_virtualenv() else 'no'}",
+        f"os             : {platform.system()} {platform.release()}",
+        f"cwd            : {os.getcwd()}",
+        f"git            : {git_path}",
+    ]
+
+
+def missing_env_vars(names: list[str]) -> list[str]:
+    """Return the names that are not set. Never return their values."""
+    return [name for name in names if not os.environ.get(name)]
+
+
+def main(argv: list[str]) -> int:
+    """Run all checks and return the process exit code."""
+    if "-h" in argv or "--help" in argv:
+        print(__doc__)
+        return EXIT_OK
+    options = [arg for arg in argv if arg.startswith("-")]
+    if options:
+        print(f"usage error: unknown option {options[0]}", file=sys.stderr)
+        return EXIT_USAGE
+
+    for line in report():
+        print(line)
+
+    problems: list[str] = []
+    if sys.version_info < MIN_VERSION:
+        problems.append("Python 3.11 or newer is required")
+    if shutil.which("git") is None:
+        problems.append("git was not found on PATH")
+    for name in missing_env_vars(argv):
+        problems.append(f"environment variable not set: {name}")
+
+    for problem in problems:
+        print(f"ERROR: {problem}", file=sys.stderr)
+    return EXIT_CHECK_FAILED if problems else EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+\end{lstlisting}
+
+\subsubsection*{Troubleshooting}
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.2cm}
+    >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Symptom} & \textbf{Likely cause} & \textbf{Fix}\\
+\midrule
+\texttt{python} opens the Microsoft Store & The App Execution Alias is found before a real interpreter & Reinstall with \emph{Add python.exe to PATH}, or turn off the alias in Windows Settings\\
+\texttt{python: command not found} (Linux/macOS) & Only \texttt{python3} is installed & Use \texttt{python3}, or create the venv on Friday, which provides \texttt{python}\\
+\texttt{can't open file ... sysprobe.py} & The working directory is not the lab folder & \texttt{cd} into the folder, or give the full path\\
+\texttt{\$LASTEXITCODE} is empty & No external program has run yet in this session & Run \texttt{python sysprobe.py} first\\
+The exit code is always 0 & \texttt{main} result not passed to \texttt{sys.exit} & The last line must be \texttt{sys.exit(main(sys.argv[1:]))}\\
+\texttt{out.txt} looks like spaced-out characters & Windows PowerShell 5.1 wrote UTF-16 & Use PowerShell 7, or \texttt{Out-File -Encoding utf8}\\
+A path with spaces fails & The shell split it into several words & Quote it, or move the lab to a folder without spaces\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsubsection*{Stretch Challenges}
+\begin{enumerate}
+  \item Add a \texttt{--json} option that prints the report as one JSON
+        object (module \texttt{json}) so another program can parse it
+        without splitting text. Decide which exit code a JSON-encoding
+        failure should produce and document it.
+  \item Add a check that warns, on stderr but without failing, when the
+        program is not running inside a virtual environment. Explain in a
+        comment why this is a warning and not an error.
+  \item Use \texttt{shutil.disk\_usage(".")} to fail when less than 2 GB is
+        free, and make the threshold configurable through an environment
+        variable \texttt{SYSPROBE\_MIN\_FREE\_GB} with a sensible default.
+\end{enumerate}
+
+% ---------------------------------------------------------------------
+\subsection{Architecture and Communication Studio}
+\label{ssec:l11-studio}
+
+Engineering is a team activity. The same tool is easy or hard to adopt
+depending on how clearly its author can describe what it is, what it
+touches and what it promises. Today's studio practises the three artefacts
+you will produce for every system in this course.
+
+\begin{studio}{a system context diagram}
+The C4 model~\cite{brownc4} describes software at four zoom levels:
+system context, containers, components and code. The outermost level, the
+\emph{system context}, shows one system as a single box, the people who use
+it, and the external systems it depends on. It deliberately hides all
+internal detail so that anyone, technical or not, can read it in thirty
+seconds. Figure~\ref{fig:l11-context} is a context diagram for
+\texttt{sysprobe}.
+
+\textbf{Task (10 min).} Redraw it by hand or in any diagram tool, then add
+one more user that will exist by the end of Month~1: an automated CI
+pipeline that runs \texttt{sysprobe} before the tests. Label every arrow
+with \emph{what} flows along it.
+\end{studio}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=10mm and 22mm]
+  \node[node,fill=orange!10] (dev) {\textbf{Developer}\\\footnotesize person};
+  \node[node,right=of dev,minimum width=34mm,minimum height=14mm,
+        fill=blue!10] (sp) {\textbf{sysprobe}\\\footnotesize command-line tool};
+  \node[ext,right=of sp,yshift=12mm] (os) {\textbf{Operating system}\\\footnotesize environment, cwd, platform};
+  \node[ext,right=of sp,yshift=-12mm] (git) {\textbf{Git}\\\footnotesize executable on PATH};
+  \draw[flow] (dev) -- node[lbl,above]{runs with} node[lbl,below]{variable names} (sp);
+  \draw[flow] (sp.east) -- node[lbl,above,sloped]{reads} (os);
+  \draw[flow] (sp.east) -- node[lbl,below,sloped]{looks up} (git);
+  \draw[flow] ([yshift=-5mm]sp.west) -- ++(-6mm,0) |- node[lbl,below,pos=0.75]
+    {report (stdout), errors (stderr), exit code} ([yshift=-9mm]dev.south) -- (dev.south);
+\end{tikzpicture}
+\caption{System context diagram for \texttt{sysprobe} (C4 level 1).}
+\label{fig:l11-context}
+\end{figure}
+
+\begin{studio}{an interface contract}
+A tool's \emph{interface contract} states everything a caller may rely on.
+Write \texttt{CONTRACT.md} for \texttt{sysprobe} with four headings:
+\textbf{Inputs} (arguments and environment variables read),
+\textbf{Outputs} (what appears on stdout, in what format),
+\textbf{Errors} (what appears on stderr), and \textbf{Exit codes} (each
+code and its meaning). Keep it under one page.
+
+\textbf{Why this matters.} In Week~4 you will describe tools to a language
+model with a name, a description and a schema of inputs; the model decides
+when to call them based only on that description. A contract you cannot
+write clearly for a human is one a model will misuse.
+\end{studio}
+
+\begin{studio}{the two-minute explanation}
+Prepare and record (or deliver to a peer) a two-minute explanation of
+\texttt{sysprobe} for a developer joining your team tomorrow. Structure it
+as: the problem it solves (one sentence), how to run it, what each exit
+code means, and one design decision you would defend (for example, never
+printing variable values). Assess yourself with the rubric below.
+
+\smallskip
+\small
+\begin{tabularx}{\linewidth}{@{}l X X@{}}
+\toprule
+\textbf{Criterion} & \textbf{Developing} & \textbf{Proficient}\\
+\midrule
+Purpose & Starts with implementation details & States the problem solved in the first sentence\\
+Accuracy & Vague about streams or exit codes & Names each exit code and stream correctly\\
+Audience & Uses unexplained jargon & Defines terms a newcomer may not know\\
+Trade-off & Describes only what the tool does & Defends one decision and names its cost\\
+Time & Over three minutes or under one & Between ninety seconds and two and a half minutes\\
+\bottomrule
+\end{tabularx}
+\end{studio}
+
+% ---------------------------------------------------------------------
+\subsection{Lesson Summary}
+\begin{itemize}
+  \item A \textbf{process} is a running program with arguments, a working
+        directory, an environment, three standard streams and an exit code.
+  \item The shell finds programs through the ordered directories in
+        \textbf{PATH}; the first match wins. Two Pythons on one machine are
+        normal, so always check which one runs.
+  \item \textbf{stdout carries results, stderr carries diagnostics, the
+        exit code carries success or failure.} Redirection and pipes
+        rewire the streams without changing the program.
+  \item Environment variables are copied to child processes and are the
+        standard place for configuration and secrets. Check that a secret
+        is present; never print it.
+  \item CPython tokenises and parses source into an AST, compiles it to
+        bytecode, and runs that on a stack-based virtual machine.
+  \item A professional script has a documented contract, a \texttt{main}
+        that takes arguments and returns an exit code, and an
+        \texttt{if \_\_name\_\_ == "\_\_main\_\_"} guard.
+\end{itemize}
+
+\subsection{Self-Check}
+Answer without looking back, then check against the answers below.
+\begin{enumerate}[label=\textbf{S\arabic*.}]
+  \item A script opens \texttt{data.csv} and works when run from its own
+        folder but fails from your home folder. Which property of the
+        process explains this?
+  \item Your script sets \texttt{os.environ["MODE"] = "test"}. After it
+        exits, the shell's \texttt{MODE} is unchanged. Why?
+  \item Which stream should a tool use for a warning that does not change
+        its result, and why?
+  \item In PowerShell, \texttt{python bad.py; \$?} printed
+        \texttt{False}. How do you get the actual exit code?
+  \item Why does \texttt{python -m pip install x} avoid a problem that
+        \texttt{pip install x} can cause?
+  \item At which pipeline stage is a \texttt{SyntaxError} raised, and what
+        does that imply about the lines before the error?
+  \item A tool's output appears in the wrong order in a log file but in the
+        right order in the terminal. Name the mechanism and two fixes.
+  \item Why does \texttt{main} in the course skeleton take \texttt{argv} as
+        a parameter and return an \texttt{int}?
+\end{enumerate}
+
+\subsubsection*{Answers}
+\begin{enumerate}[label=\textbf{S\arabic*.}]
+  \item The working directory: relative paths are resolved against the
+        cwd, which is inherited from the shell and differs between the two
+        runs. Build paths from the script's location or accept the path as
+        an argument.
+  \item The environment is copied into the child process; changes in the
+        child never propagate back to the parent.
+  \item stderr: it keeps diagnostics out of the result, so a caller that
+        redirects or parses stdout is not affected.
+  \item Read \texttt{\$LASTEXITCODE}, which holds the exit code of the
+        last external program; \texttt{\$?} is only a success flag.
+  \item \texttt{-m} runs pip as a module of that exact interpreter, so the
+        package is installed where that interpreter imports from; a bare
+        \texttt{pip} found on \texttt{PATH} may belong to another Python.
+  \item During parsing, before compilation and execution, so \emph{no}
+        line of the file has run, including the lines above the error.
+  \item Buffering: stdout is block-buffered when not attached to a
+        terminal. Fix with \texttt{python -u}, the environment variable
+        \texttt{PYTHONUNBUFFERED=1}, or \texttt{print(..., flush=True)}.
+  \item So that tests can call it with any argument list and check the
+        result without starting a new process or exiting the test run.
+\end{enumerate}
+
+\subsection{Deliverables for Today}
+\begin{itemize}
+  \item \texttt{sysprobe.py} with all eight steps complete, and
+        \texttt{upper.py}.
+  \item \texttt{internals.py} with a short note in \texttt{journal.md}
+        explaining the AST and bytecode output in your own words.
+  \item The context diagram (image or source file) including the CI
+        pipeline user, and \texttt{CONTRACT.md}.
+  \item Your two-minute explanation, recorded or delivered, with a
+        one-paragraph self-assessment against the rubric.
+\end{itemize}
+Keep everything in \texttt{week1-lab}. Tomorrow's lesson puts this folder
+under version control, and these files become its first commit.
+
+\subsection{Further Reading}
+\begin{itemize}
+  \item \emph{The Missing Semester of Your CS Education}~\cite{missingsemester},
+        lectures on the shell and on shell tools: the best free
+        introduction to working at the command line.
+  \item Python documentation: \emph{Using Python on
+        Windows}~\cite{pydocs_windows}, and the \texttt{sys}
+        module~\cite{pydocs_sys}, especially \texttt{stdin},
+        \texttt{stdout}, \texttt{stderr} and \texttt{exit}.
+  \item PowerShell documentation, \emph{about\_Redirection}~\cite{ms_about_redirection}.
+  \item Aho, Lam, Sethi and Ullman~\cite{aho2006compilers}, chapter 1, for
+        the structure of compilers that CPython's front end follows.
+  \item \emph{The Twelve-Factor App}~\cite{wiggins12factor}, factor III
+        (Config).
+\end{itemize}

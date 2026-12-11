@@ -15,7 +15,7 @@
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
 \usepackage{microtype}
-\DisableLigatures[-]{family=tt*} % keep "--flag" as two hyphens in \texttt
+\DisableLigatures{encoding=*,family=tt*} % keep "--", ">>", "<<" literal in \texttt
 \usepackage[margin=2.2cm,headheight=14pt]{geometry}
 \usepackage{fancyhdr}
 \usepackage{parskip}
@@ -30,6 +30,24 @@
 % ---------- Boxes and code ----------
 \usepackage[most]{tcolorbox}
 \usepackage{listings}
+
+% ---------- Figures ----------
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+% Chart series colours (validated categorical slots 1-2; slot 2 is below
+% 3:1 contrast on white, so charts always direct-label lines and use
+% distinct marker shapes as secondary encoding)
+\definecolor{seriesA}{HTML}{257DE0}
+\definecolor{seriesB}{HTML}{F47230}
+\tikzset{
+  node/.style={draw,rounded corners,align=center,fill=blue!4,
+    minimum height=8mm,inner sep=4pt,font=\small},
+  ext/.style={node,fill=gray!10,dashed},
+  flow/.style={-{Stealth[length=2.5mm]},thick},
+  lbl/.style={font=\footnotesize,midway}
+}
 
 % ---------- Bibliography ----------
 \usepackage{csquotes}
@@ -60,10 +78,28 @@
   frame=single, rulecolor=\color{gray!40},
   backgroundcolor=\color{gray!5},
   breaklines=true, showstringspaces=false,
-  tabsize=4, columns=fullflexible, keepspaces=true
+  tabsize=4, columns=fullflexible, keepspaces=true,
+  upquote=true % straight ' and ` so copied code runs
 }
 \lstset{style=agentcode,language=Python,
-  morekeywords={async,await,match,case}}
+  morekeywords={async,await,match,case},
+  % pdfLaTeX listings need explicit mappings for non-ASCII characters
+  literate={é}{{\'e}}1 {ï}{{\"\i}}1 {Ã}{{\~A}}1 {©}{{\textcopyright}}1
+    {ð}{{\dh}}1 {Ÿ}{{\"Y}}1 {¤}{{\textcurrency}}1 {–}{{\textendash}}1
+    {€}{{\texteuro}}1}
+
+% Commands typed at a prompt (no line numbers); optional caption
+% \begin{shellcode}[PowerShell] ... \end{shellcode}
+\lstnewenvironment{shellcode}[1][]{\lstset{style=agentcode,language={},
+  numbers=none,backgroundcolor=\color{blue!3},
+  title={\footnotesize\itshape #1}}}{}
+% Real program output, shown as a dark terminal
+\lstdefinestyle{termout}{basicstyle=\ttfamily\footnotesize\color{white},
+  backgroundcolor=\color{black!82},frame=single,rulecolor=\color{black!82},
+  language={},numbers=none,breaklines=true,columns=fullflexible,
+  keepspaces=true,showstringspaces=false,upquote=true}
+\lstnewenvironment{terminal}[1][]{\lstset{style=termout,
+  title={\footnotesize\itshape #1}}}{}
 
 % ---------- Course environments ----------
 \newtcolorbox{objectives}{enhanced,breakable,
@@ -112,6 +148,41 @@
   \IfFileExists{phases/month-#1/week-#2.tex}%
     {\input{phases/month-#1/week-#2.tex}}%
     {\par\textit{Week #2: not yet generated.}\par}}
+
+% ---------- Book-style lesson environments ----------
+% Each weekday is one lesson file: phases/month-MM/week-WW/lesson-N.tex
+\newcommand{\lessonfile}[3]{%
+  \IfFileExists{phases/month-#1/week-#2/lesson-#3.tex}%
+    {\input{phases/month-#1/week-#2/lesson-#3.tex}}%
+    {\section{Lesson \the\numexpr#2\relax.#3}\textit{Not yet written in
+      the current revision.}\par}}
+
+\newtcolorbox{lessonoutcomes}{enhanced,breakable,title=Lesson Outcomes,
+  colback=blue!3,colframe=NavyBlue}
+\newtcolorbox{whyagents}{enhanced,breakable,
+  title=Why This Matters for Agent Engineers,colback=violet!4,
+  colframe=violet!70!black}
+\newtcolorbox{definition}[1]{enhanced,breakable,title={Definition: #1},
+  colback=teal!3,colframe=teal!60!black,fonttitle=\bfseries}
+\newtcolorbox{underthehood}[1]{enhanced,breakable,
+  title={Under the Hood: #1},colback=gray!5,colframe=black!60}
+\newtcolorbox{pitfall}[1]{enhanced,breakable,title={Pitfall: #1},
+  colback=red!3,colframe=BrickRed}
+\newtcolorbox{practice}[1]{enhanced,breakable,
+  title={Professional Practice: #1},colback=green!3,
+  colframe=ForestGreen!80!black}
+\newtcolorbox{checkpoint}{enhanced,breakable,title=Checkpoint,
+  colback=yellow!6,colframe=Goldenrod!80!black}
+\newtcolorbox{studio}[1]{enhanced,breakable,
+  title={Architecture and Communication Studio: #1},colback=orange!4,
+  colframe=BurntOrange}
+
+% Numbered lab steps; \startlab resets the count
+\newcounter{labstep}
+\renewcommand{\theHlabstep}{\thesection.\arabic{labstep}} % unique link targets per lesson
+\newcommand{\startlab}{\setcounter{labstep}{0}}
+\newcommand{\labstep}[1]{\refstepcounter{labstep}%
+  \subsubsection*{Step \thelabstep: #1}}
 
 % Restart Q/A/D numbering at the start of each week's quiz block
 \newcommand{\resetweeknumbering}{%

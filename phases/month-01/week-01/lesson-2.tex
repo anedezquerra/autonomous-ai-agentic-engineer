@@ -1,0 +1,1035 @@
+% =====================================================================
+% Lesson 1.2 (Tuesday) -- Version Control with Git: Object Model and
+% Workflow.  All outputs were produced by running the commands shown with
+% Git 2.56 on Windows 11 (Git Bash). Commits were made with a demo identity
+% (Ada Lovelace / Alan Turing, example.com addresses) and fixed dates, so
+% the hashes in this lesson are reproducible; see "Under the Hood:
+% reproducing the book's hashes".
+% =====================================================================
+\section{Lesson 1.2 (Tuesday): Version Control with Git}
+\label{sec:lesson-1-2}
+
+\begin{lessonoutcomes}
+After this lesson you can:
+\begin{enumerate}[label=\arabic*.,nosep]
+  \item Explain the problems version control solves and what
+        ``distributed'' means in Git.
+  \item Describe Git's object model (blobs, trees, commits) as a
+        content-addressed store, and verify an object's hash yourself.
+  \item Explain branches, \texttt{HEAD} and remote-tracking branches as
+        references to commits, and read a commit graph.
+  \item Move changes deliberately between the working tree, the index and
+        the repository.
+  \item Perform fast-forward and three-way merges and resolve a merge
+        conflict.
+  \item Collaborate through a remote, and undo mistakes safely with
+        \texttt{revert}, \texttt{reset} and the reflog.
+\end{enumerate}
+\end{lessonoutcomes}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}l c X@{}}
+\toprule
+\textbf{Part} & \textbf{Time} & \textbf{Content}\\
+\midrule
+A. Concepts & 60 min & Sections \ref{ssec:l12-why}--\ref{ssec:l12-practice}\\
+B. Guided lab & 150 min & Section \ref{ssec:l12-lab}: put \texttt{week1-lab} under version control and collaborate with a teammate\\
+C. Studio & 30 min & Section \ref{ssec:l12-studio}: history narrative, \texttt{CONTRIBUTING.md}, two-minute talk\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{whyagents}
+Version control is where agent work becomes reviewable. Coding agents,
+including the ones you will build in Month~5, read repositories, create
+branches, commit changes and open pull requests; a human reviews the diff
+before anything reaches \texttt{main}. Git's guarantees (every version is
+recoverable, every change has an author and a parent, nothing on a branch is
+silently overwritten) are what make it safe to let an autonomous system
+write code at all. Agent configuration, prompts and evaluation datasets are
+versioned the same way, so that a behaviour change can be traced to the
+commit that caused it.
+\end{whyagents}
+
+% ---------------------------------------------------------------------
+\subsection{Why Version Control}
+\label{ssec:l12-why}
+
+Without version control, a project's history lives in file names such as \texttt{report\_v3\_final2.docx}. Version control replaces that
+with a database of snapshots and answers five questions any team must be
+able to answer:
+\begin{enumerate}
+  \item \textbf{What changed?} The difference between any two versions.
+  \item \textbf{Who changed it, when and why?} Every snapshot records an
+        author, a time and a message.
+  \item \textbf{Can we go back?} Any earlier version can be restored, and a
+        bad change can be undone without losing later good ones.
+  \item \textbf{Can we work in parallel?} Several people, or several lines
+        of work by one person, proceed independently and are combined later.
+  \item \textbf{Is this exactly what was shipped?} A version is identified
+        by a fingerprint of its content, so ``the code we tested'' and
+        ``the code we deployed'' can be proven identical.
+\end{enumerate}
+
+Git, created by Linus Torvalds in 2005 for the Linux kernel, is
+\emph{distributed}: every clone contains the complete history, not just the
+latest files. You can commit, branch, inspect history and merge without a
+network connection. A server such as GitHub or GitLab is simply another
+copy that the team agrees to treat as the shared one.
+
+\subsection{Git as a Content-Addressed Store}
+\label{ssec:l12-objects}
+
+The commands of Git make sense once you see the small data model underneath
+them~\cite{chacon2014progit}. Git stores \emph{objects} in the folder
+\texttt{.git/objects}, and names each object by a hash of its content.
+
+\begin{definition}{Cryptographic hash and content addressing}
+A \textbf{cryptographic hash function} maps data of any length to a
+fixed-length fingerprint, such that changing even one bit of the input
+changes the output unpredictably, and finding two inputs with the same
+output is computationally infeasible. Git uses SHA-1, whose output is 160
+bits, written as 40 hexadecimal characters. \textbf{Content addressing}
+means using that fingerprint as the object's name: the name is computed
+from the content, so identical content always has the same name, and any
+change produces a new name.
+\end{definition}
+
+There are three object types you need today:
+\begin{description}[leftmargin=!,labelwidth=1.6cm,font=\normalfont\bfseries]
+  \item[Blob] the bytes of one file. A blob has no file name, no date and
+        no permissions, only content.
+  \item[Tree] a directory listing: for each entry a mode (file, executable
+        or directory), an object type, a hash and a name. Trees point to
+        blobs and to other trees.
+  \item[Commit] a snapshot: one tree (the project's top directory), zero or
+        more parent commits, an author, a committer, timestamps and a
+        message.
+\end{description}
+
+You can compute a blob's name without a repository:
+\begin{shellcode}[bash]
+printf 'hello\n' | git hash-object --stdin
+\end{shellcode}
+\begin{terminal}
+ce013625030ba8dba906f756967f9e9ca394464a
+\end{terminal}
+
+\begin{underthehood}{a blob hash in one line of Python}
+Git does not hash the bare content. It prefixes a header made of the object
+type, a space, the content length in bytes and a zero byte, then hashes the
+whole thing. Python's \texttt{hashlib} reproduces Git exactly:
+\begin{lstlisting}
+import hashlib
+
+data = b"hello\n"
+header = b"blob %d\x00" % len(data)
+print(hashlib.sha1(header + data).hexdigest())
+\end{lstlisting}
+\begin{terminal}
+ce013625030ba8dba906f756967f9e9ca394464a
+\end{terminal}
+Every Git installation in the world, given the six bytes
+\texttt{hello} plus a newline, names that blob \texttt{ce01362\ldots}. The
+same rule applied to trees and commits gives Git its central property: a
+commit's hash depends on its tree, whose hash depends on every blob and
+subtree below it, and on its parents, whose hashes depend on theirs. This
+structure, a \emph{Merkle tree} generalised to a directed acyclic graph, was
+introduced by Merkle for digital signatures~\cite{merkle1988signature}. One
+40-character commit hash therefore certifies the entire history behind it:
+altering any byte of any file in any earlier version would change it.
+\end{underthehood}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=7mm and 14mm,font=\small]
+  \node[node,fill=orange!10] (c1) {\textbf{commit} \texttt{000cb4c}\\\footnotesize author, date, message};
+  \node[node,right=of c1,fill=blue!8] (t1) {\textbf{tree} \texttt{1b34a5e}};
+  \node[node,right=of t1,yshift=12mm,fill=green!6] (b1) {\textbf{blob} \texttt{8c9f024}\\\footnotesize README.md};
+  \node[node,right=of t1,fill=green!6] (b2) {\textbf{blob} \texttt{5843461}\\\footnotesize sysprobe.py};
+  \node[node,right=of t1,yshift=-12mm,fill=green!6] (b3) {\textbf{blob} \texttt{b4e7548}\\\footnotesize upper.py};
+  \node[node,below=30mm of c1,fill=orange!10] (c2) {\textbf{commit} \texttt{114c9a3}\\\footnotesize ``Explain how to run\ldots''};
+  \node[node,right=of c2,fill=blue!8] (t2) {\textbf{tree} (new)};
+  \node[node,right=of t2,fill=green!6] (b4) {\textbf{blob} \texttt{30a015e}\\\footnotesize README.md (edited)};
+  \draw[flow] (c1) -- (t1);
+  \draw[flow] (t1) -- (b1); \draw[flow] (t1) -- (b2); \draw[flow] (t1) -- (b3);
+  \draw[flow] (c2) -- node[lbl,left]{parent} (c1);
+  \draw[flow] (c2) -- (t2);
+  \draw[flow] (t2) -- (b4);
+  \draw[flow,dashed] (t2.north) -- node[lbl,left,pos=0.45]{reused} (b3.south west);
+\end{tikzpicture}
+\caption{Git's object model for the first two commits of the lab (three of
+the six files shown). The second commit's tree points to a new blob for the
+edited README and reuses the existing blobs for every unchanged file.}
+\label{fig:l12-objects}
+\end{figure}
+
+Figure~\ref{fig:l12-objects} shows why Git is efficient despite storing
+whole snapshots: a commit that changes one file creates one new blob and new
+trees along that file's path, and shares everything else with its parent.
+On disk, Git also compresses each object with zlib and, during routine
+maintenance, packs objects together storing small differences (deltas)
+between similar ones.
+
+\begin{underthehood}{is SHA-1 still safe?}
+In 2017, Stevens et al.\ published the first practical collision for SHA-1:
+two different PDF files with the same hash~\cite{stevens2017shattered}.
+Git responded by switching to a hardened SHA-1 implementation that detects
+the known collision attack and refuses such input, and by adding support for
+repositories that use SHA-256 instead
+(\texttt{git init --object-format=sha256}), a transition still in progress
+across the hosting ecosystem~\cite{gitdocs_hashtransition}. For this course
+the practical consequence is simple: treat a commit hash as a trustworthy
+identifier of an exact state of the code.
+\end{underthehood}
+
+\subsection{References: Branches and \texttt{HEAD}}
+\label{ssec:l12-refs}
+
+Forty-character hashes are precise but not memorable, so Git adds
+\emph{references}: names that point to commits.
+
+\begin{definition}{Branch, \texttt{HEAD} and remote-tracking branch}
+A \textbf{branch} is a movable name for a commit, stored as a tiny file
+containing a hash (for example \texttt{.git/refs/heads/main}). When you
+commit on a branch, Git writes the new commit with the old tip as parent
+and moves the branch name forward. \textbf{\texttt{HEAD}} is the
+reference to ``where you are now''; normally it names a branch rather than a
+commit. A \textbf{remote-tracking branch} such as \texttt{origin/main} is
+Git's local record of where a branch on a remote repository pointed the last
+time you communicated with it.
+\end{definition}
+
+You will look at these files directly in the lab:
+\begin{terminal}[cat .git/HEAD; cat .git/refs/heads/main]
+ref: refs/heads/main
+000cb4c913f738fc9cf55ab7b651dfd469c13422
+\end{terminal}
+
+Creating a branch therefore costs one small file, which is why Git users
+branch freely. Commits form a \emph{directed acyclic graph} (DAG): each
+commit points back to its parents, never forward, and no commit can be its
+own ancestor. Every command that ``moves'' through history (\texttt{switch},
+\texttt{merge}, \texttt{reset}) is really moving references around this
+graph.
+
+\begin{pitfall}{Detached \texttt{HEAD}}
+If you check out a commit by its hash (\texttt{git switch --detach
+000cb4c}), \texttt{HEAD} points directly at a commit instead of at a
+branch. Git warns you that you are in ``detached HEAD'' state. You can look
+around safely, but commits made there belong to no branch: when you switch
+away, nothing names them, and they become hard to find. Before committing,
+create a branch with \texttt{git switch -c new-name}. If it is too late,
+the reflog (Step~\ref{step:l12-reflog} of the lab) still remembers them.
+\end{pitfall}
+
+\subsection{The Three Trees: Working Tree, Index and Repository}
+\label{ssec:l12-trees}
+
+At any moment Git manages three versions of your files
+(Figure~\ref{fig:l12-trees}).
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=30mm]
+  \node[node,minimum width=30mm,minimum height=14mm] (wt) {\textbf{Working tree}\\\footnotesize files you edit};
+  \node[node,minimum width=30mm,minimum height=14mm,right=of wt,fill=yellow!10] (ix) {\textbf{Index}\\\footnotesize next commit, staged};
+  \node[node,minimum width=30mm,minimum height=14mm,right=of ix,fill=orange!10] (repo) {\textbf{Repository}\\\footnotesize commits; \texttt{HEAD}};
+  \draw[flow] ([yshift=3mm]wt.east) -- node[lbl,above]{\texttt{git add}} ([yshift=3mm]ix.west);
+  \draw[flow] ([yshift=3mm]ix.east) -- node[lbl,above]{\texttt{git commit}} ([yshift=3mm]repo.west);
+  \draw[flow] ([yshift=-3mm]repo.west) -- node[lbl,below]{\texttt{restore --staged}} ([yshift=-3mm]ix.east);
+  \draw[flow] ([yshift=-3mm]ix.west) -- node[lbl,below]{\texttt{git restore}} ([yshift=-3mm]wt.east);
+  \draw[flow,dashed,rounded corners] (wt.north) -- ++(0,8mm) -| node[lbl,above,pos=0.25]{\texttt{git diff}: working tree vs index} (ix.north);
+  \draw[flow,dashed,rounded corners] (ix.south) -- ++(0,-10mm) -| node[lbl,below,pos=0.25]{\texttt{git diff --staged}: index vs \texttt{HEAD}} (repo.south);
+\end{tikzpicture}
+\caption{The three trees and the commands that move changes between them.}
+\label{fig:l12-trees}
+\end{figure}
+
+\begin{description}[leftmargin=!,labelwidth=2.6cm,font=\normalfont\bfseries]
+  \item[Working tree] the ordinary files on disk that you edit.
+  \item[Index] (also called the \emph{staging area}) a file,
+        \texttt{.git/index}, listing exactly what the next commit will
+        contain: a path and a blob hash for every tracked file.
+        \texttt{git add} writes the file's current content as a blob and
+        updates its entry here.
+  \item[Repository] the committed history; \texttt{HEAD} identifies the
+        commit you are on.
+\end{description}
+
+The index is what lets a professional make \emph{focused} commits. If you
+fixed a bug and also renamed a variable, you can stage and commit the fix
+alone, then commit the rename separately, even when both edits are in the
+same file (\texttt{git add -p} lets you choose individual parts of a file
+interactively). Each commit then has one purpose, which makes review,
+reverting and later investigation far easier.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}l X@{}}
+\toprule
+\textbf{Command} & \textbf{Effect}\\
+\midrule
+\texttt{git status} & Summarise differences among the three trees\\
+\texttt{git diff} & Working tree compared with the index (unstaged changes)\\
+\texttt{git diff --staged} & Index compared with \texttt{HEAD} (what the next commit will contain)\\
+\texttt{git add <path>} & Copy the file's current content into the index\\
+\texttt{git restore --staged <path>} & Reset the index entry to \texttt{HEAD}; the working file keeps your edits\\
+\texttt{git restore <path>} & Overwrite the working file from the index: \emph{discards} unstaged edits\\
+\texttt{git commit} & Turn the index into a new commit and move the branch\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\texttt{git switch} and \texttt{git restore} were introduced in Git 2.23
+(2019) to split the overloaded \texttt{git checkout} into two clear
+commands. Older tutorials use \texttt{checkout} for both; the effect is the
+same.
+
+\subsection{Merging}
+\label{ssec:l12-merge}
+
+When two lines of work must be combined, Git looks at three commits: the tip
+of your branch (\emph{ours}), the tip of the branch being merged
+(\emph{theirs}) and their most recent common ancestor (the \emph{merge
+base}).
+
+\begin{description}[leftmargin=!,labelwidth=2.6cm,font=\normalfont\bfseries]
+  \item[Fast-forward] If ours \emph{is} the merge base, nothing has happened
+        on our side since the branches split. Git simply moves our branch
+        name forward to theirs. No new commit is created.
+  \item[Three-way merge] If both sides have new commits, Git compares each
+        side with the merge base, file by file and region by region. A
+        region changed on only one side takes that side's version. The
+        result is recorded in a \emph{merge commit} with two parents.
+  \item[Conflict] If the same region was changed differently on both sides,
+        Git cannot know which is right. It stops, writes both versions into
+        the file between conflict markers, and waits for a human (or, later
+        in this course, an agent under human review) to decide.
+\end{description}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=8mm and 16mm,
+  c/.style={circle,draw,thick,minimum size=7mm,inner sep=0pt,font=\scriptsize}]
+  \node[c,fill=gray!15] (base) {};
+  \node[below=1mm of base,font=\scriptsize] {\texttt{51e0e10}};
+  \node[c,right=of base,yshift=8mm,fill=blue!10] (ours) {};
+  \node[above=1mm of ours,font=\scriptsize] {\texttt{0d16ca6} ours (main)};
+  \node[c,right=of base,yshift=-8mm,fill=green!10] (theirs) {};
+  \node[below=1mm of theirs,font=\scriptsize] {\texttt{b009851} theirs (feature/contract)};
+  \node[c,right=26mm of base,fill=orange!15] (m) {};
+  \node[right=1mm of m,font=\scriptsize,align=left] {\texttt{16af833}\\merge commit};
+  \draw[flow] (ours) -- (base);
+  \draw[flow] (theirs) -- (base);
+  \draw[flow] (m) -- (ours);
+  \draw[flow] (m) -- (theirs);
+  \node[left=6mm of base,font=\scriptsize,align=right] {merge base};
+\end{tikzpicture}
+\caption{The three-way merge from the lab. Arrows point from a commit to its
+parents. Git compared each side with the merge base \texttt{51e0e10}.}
+\label{fig:l12-merge}
+\end{figure}
+
+Git's default merge algorithm since version 2.34 is called \emph{ort}; you
+will see its name in merge output. An alternative way of combining work,
+\emph{rebase}, replays your commits on top of the other branch instead of
+creating a merge commit, producing a straight-line history. Rebase rewrites
+commits (they get new hashes), so it is safe only on commits nobody else has
+yet; you will use it in Month~3 when your repositories have collaborators.
+
+\subsection{Remotes and Collaboration}
+\label{ssec:l12-remotes}
+
+A \emph{remote} is another repository you exchange commits with, named
+\texttt{origin} by convention. Four commands cover daily collaboration:
+\begin{description}[leftmargin=!,labelwidth=2.6cm,font=\normalfont\bfseries]
+  \item[\texttt{git clone}] copy a repository, including its whole history,
+        and set up \texttt{origin}.
+  \item[\texttt{git fetch}] download new commits from the remote and update
+        the remote-tracking branches (\texttt{origin/main}); your own
+        branches are not touched.
+  \item[\texttt{git pull}] \texttt{fetch}, then integrate
+        \texttt{origin/main} into your current branch. With
+        \texttt{--ff-only} it refuses to create a merge commit and stops if
+        the histories have diverged, which keeps surprises visible.
+  \item[\texttt{git push}] upload your commits and move the branch on the
+        remote. The remote accepts the push only if it is a fast-forward of
+        what it already has, so a push can never silently discard someone
+        else's commits.
+\end{description}
+
+Hosting services such as GitHub add \emph{pull requests} on top: a request
+to merge a branch, with a page for discussion, review comments and
+automated checks. The Git mechanics underneath are exactly the ones in this
+lesson; in the lab, a folder on your own disk plays the role of the server.
+
+\subsection{Professional Practice}
+\label{ssec:l12-practice}
+
+\begin{practice}{Commits that others can review}
+\begin{itemize}[nosep]
+  \item \textbf{One purpose per commit.} A reviewer should be able to state
+        what a commit does in one sentence.
+  \item \textbf{Messages explain why.} The diff already shows \emph{what}
+        changed. Write a short subject line (about 50 characters) in the
+        imperative mood (``Add'', ``Fix'', ``Remove''), a blank line, then a
+        body explaining the reason and any consequence, as recommended in
+        Pro Git's contribution guidelines~\cite{chacon2014progit}. Many
+        teams add a type prefix following the Conventional Commits
+        specification (\texttt{feat:}, \texttt{fix:},
+        \texttt{docs:})~\cite{conventionalcommits}, which tools use to
+        generate changelogs.
+  \item \textbf{Short-lived branches.} Branch from \texttt{main}, keep the
+        branch small, merge within days. Long-lived branches drift and
+        produce large conflicts.
+  \item \textbf{\texttt{main} always works.} Nothing is merged into
+        \texttt{main} without passing tests (from Friday) and, in a team,
+        review.
+\end{itemize}
+\end{practice}
+
+\begin{practice}{Never commit secrets, and never rewrite shared history}
+Git is built never to forget: a password committed once remains in every
+clone's history even after a later commit deletes it. Keep secrets in
+environment variables (Lesson~1.1), list secret files such as
+\texttt{.env} in \texttt{.gitignore} \emph{before} creating them, and
+treat any secret that reaches a shared remote as compromised: revoke it
+first, clean history second. For the same reason, do not use
+\texttt{git push --force} on a shared branch. It moves the remote branch to
+your version and makes your teammates' commits unreachable there.
+\end{practice}
+
+\begin{pitfall}{Line endings on Windows}
+Windows text files traditionally end lines with two characters (CRLF),
+Linux and macOS with one (LF). Git for Windows is installed with
+\texttt{core.autocrlf=true}, so it converts line endings as files move in
+and out of the repository and prints warnings such as
+\texttt{LF will be replaced by CRLF the next time Git touches it}. Mixed
+settings across a team produce diffs in which every line appears changed.
+The robust fix is a repository-level rule that overrides personal settings:
+a \texttt{.gitattributes} file containing \texttt{* text=auto eol=lf}, which
+the lab commits first. Blobs are then always stored with LF, so hashes match
+on every operating system.
+\end{pitfall}
+
+% ---------------------------------------------------------------------
+\subsection{Guided Lab 1.2: Version Control for \texttt{week1-lab}}
+\label{ssec:l12-lab}
+\startlab
+
+\textbf{Goal.} Turn yesterday's folder into a Git repository, prove the
+object model to yourself by inspecting real objects, practise the
+three-tree workflow, perform both kinds of merge, resolve a conflict, and
+collaborate with a ``teammate'' through a remote, all on your own machine.
+
+\textbf{About the hashes shown.} A commit's hash covers the author's name
+and the exact second of the commit, so \emph{your hashes will differ} from
+the book's. That is expected and is itself a lesson; the box ``reproducing
+the book's hashes'' after Step~\ref{step:l12-inspect} shows why. Compare
+the \emph{structure} of your output with the book's, not the hashes.
+
+\labstep{Tell Git who you are}
+Every commit records an author. Set your identity once per computer:
+\begin{shellcode}[PowerShell or bash]
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
+git config --global init.defaultBranch main
+git config --list --show-origin
+\end{shellcode}
+The e-mail address becomes part of every commit you push and is visible to
+anyone who can read the repository. Hosting services offer a private
+``no-reply'' address for this purpose if you do not want to publish your
+own. The last command lists every setting and the file it came from; look
+for \texttt{core.autocrlf} to see your line-ending setting.
+
+\labstep{Create the repository and the first commit}
+In \texttt{C:\textbackslash labs\textbackslash week1-lab} (bash:
+\texttt{\textasciitilde/labs/week1-lab}), create three small files with your
+editor:
+\begin{lstlisting}[language={},numbers=none,title={\footnotesize\itshape .gitignore}]
+.venv/
+__pycache__/
+*.pyc
+.env
+.pytest_cache/
+\end{lstlisting}
+\begin{lstlisting}[language={},numbers=none,title={\footnotesize\itshape .gitattributes}]
+* text=auto eol=lf
+\end{lstlisting}
+\begin{lstlisting}[language={},numbers=none,title={\footnotesize\itshape README.md}]
+# Week 1 Lab
+
+Tools built during Week 1 of the course.
+
+Status: draft
+\end{lstlisting}
+Then initialise the repository and look before you commit:
+\begin{shellcode}[PowerShell or bash]
+git init
+git status
+\end{shellcode}
+\begin{terminal}[output (abridged)]
+Initialized empty Git repository in C:/labs/week1-lab/.git/
+On branch main
+
+No commits yet
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	.gitattributes
+	.gitignore
+	README.md
+	internals.py
+	sysprobe.py
+	upper.py
+\end{terminal}
+
+If \texttt{CONTRACT.md} and \texttt{journal.md} from yesterday are in the
+folder, move them aside for now; the lab adds them back on branches. Commit
+the rest, with a subject and a body (each \texttt{-m} adds one paragraph):
+\begin{shellcode}[PowerShell or bash]
+git add .
+git commit -m "Add Lesson 1.1 tools and repository settings" -m "sysprobe checks the toolchain; upper is a stdin filter; internals shows the AST and bytecode."
+\end{shellcode}
+\begin{terminal}
+[main (root-commit) 000cb4c] Add Lesson 1.1 tools and repository settings
+ 6 files changed, 107 insertions(+)
+ create mode 100644 .gitattributes
+ create mode 100644 .gitignore
+ create mode 100644 README.md
+ create mode 100644 internals.py
+ create mode 100644 sysprobe.py
+ create mode 100644 upper.py
+\end{terminal}
+
+\begin{checkpoint}
+\texttt{git log --oneline} shows exactly one commit, and
+\texttt{git status} reports \texttt{nothing to commit, working tree clean}.
+\texttt{(root-commit)} marks the only kind of commit that has no parent.
+\end{checkpoint}
+
+\labstep{Inspect the objects you created}
+\label{step:l12-inspect}
+\texttt{git cat-file} prints any object. \texttt{-t} gives its type and
+\texttt{-p} its content.
+\begin{shellcode}[bash; in PowerShell keep the single quotes around \texttt{HEAD\textasciicircum\{tree\}}]
+git cat-file -t HEAD
+git cat-file -p HEAD
+git cat-file -p 'HEAD^{tree}'
+git cat-file -p HEAD:README.md
+\end{shellcode}
+\begin{terminal}
+commit
+tree 1b34a5e19a66683998ab34528ad13091023ad1f4
+author Ada Lovelace <ada@example.com> 1767693660 +0000
+committer Ada Lovelace <ada@example.com> 1767693660 +0000
+
+Add Lesson 1.1 tools and repository settings
+
+sysprobe checks the toolchain; upper is a stdin filter; internals shows the AST and bytecode.
+\end{terminal}
+\begin{terminal}
+100644 blob 6313b56c57848efce05faa7aa7e901ccfc2886ea	.gitattributes
+100644 blob f6664e3914ca218592500a8980cb59956c0f75c0	.gitignore
+100644 blob 8c9f024234e4efdee545236026f7bc831e3d7b60	README.md
+100644 blob 8010cd9ad5d95ed52d970e7436183c0a01270da2	internals.py
+100644 blob 58434610a0f4f852dc3600315325c00c2e18906f	sysprobe.py
+100644 blob b4e754848d78697f7c83731cc52c12a4070bf04d	upper.py
+\end{terminal}
+
+Read the commit object line by line: one tree, no \texttt{parent} line
+(this is the root commit), author and committer with Unix timestamps
+(seconds since 1~January 1970, UTC) and time zones, a blank line, then the
+message. The tree lists six blobs with mode \texttt{100644}, a regular
+non-executable file. Now the references:
+\begin{shellcode}[bash (PowerShell: Get-Content .git/HEAD, and so on)]
+cat .git/HEAD
+cat .git/refs/heads/main
+\end{shellcode}
+\begin{terminal}
+ref: refs/heads/main
+000cb4c913f738fc9cf55ab7b651dfd469c13422
+\end{terminal}
+
+Finally, confirm one blob hash independently. Run
+\texttt{git hash-object README.md} and compare it with the
+\texttt{README.md} line of the tree. Then adapt the Python snippet from the
+box ``a blob hash in one line of Python'' to read the file's bytes with
+\texttt{open("README.md", "rb").read()} and print the same hash.
+
+\begin{underthehood}{reproducing the book's hashes}
+The hash of the commit above depends on the tree, the parents, both
+identities, both timestamps and the message. The book's commits were made
+with fixed identities and dates, which Git accepts through environment
+variables such as \texttt{GIT\_COMMITTER\_DATE}. Repeating the first commit
+in a fresh repository with identical files, message, identities and dates
+produced the identical hash \texttt{000cb4c\ldots}. Repeating it with the
+committer date one second later produced \texttt{497d710}, a completely
+different commit, while the tree hash stayed \texttt{1b34a5e\ldots}, because
+the files had not changed. Content addressing in one experiment: same
+content, same name; any difference, new name.
+\end{underthehood}
+
+\labstep{Practise the three trees}
+Append a line to \texttt{README.md}:
+\begin{lstlisting}[language={},numbers=none]
+
+Run `python sysprobe.py` to check your setup.
+\end{lstlisting}
+Then watch the change move from tree to tree:
+\begin{shellcode}[PowerShell or bash]
+git status --short
+git diff
+git add README.md
+git status --short
+git diff
+git diff --staged --stat
+\end{shellcode}
+\begin{terminal}
+ M README.md
+diff --git a/README.md b/README.md
+index 8c9f024..30a015e 100644
+--- a/README.md
++++ b/README.md
+@@ -3,3 +3,5 @@
+ Tools built during Week 1 of the course.
+
+ Status: draft
++
++Run `python sysprobe.py` to check your setup.
+M  README.md
+ README.md | 2 ++
+ 1 file changed, 2 insertions(+)
+\end{terminal}
+
+Decode the output. In the short status, the \emph{first} column describes
+the index and the \emph{second} the working tree: \texttt{\ M} is
+``modified, not staged'', \texttt{M\ } is ``modified and staged''. The
+\texttt{index 8c9f024..30a015e} line names the old and new blobs; the first
+is the hash you saw in the tree. The \texttt{@@ -3,3 +3,5 @@} line is a
+\emph{hunk header}: the three lines starting at line~3 of the old version
+(shown as context) became five lines starting at line~3 of the new one. After
+\texttt{git add}, plain \texttt{git diff} printed nothing, because the
+working tree and the index now agree; the change is visible only with
+\texttt{--staged}.
+
+Unstage and restage to feel the difference between the two
+\texttt{restore} commands, then commit:
+\begin{shellcode}[PowerShell or bash]
+git restore --staged README.md   # index back to HEAD; your edit is kept
+git status --short               #  M README.md
+git add README.md
+git commit -m "Explain how to run sysprobe in the README"
+\end{shellcode}
+
+\labstep{Branch and fast-forward merge}
+\begin{shellcode}[PowerShell or bash]
+git switch -c feature/help
+# append the line "Each tool prints usage with --help." to README.md
+git commit -am "Document the --help option"
+git switch main
+git merge feature/help
+git log --oneline
+\end{shellcode}
+\begin{terminal}
+Updating 114c9a3..51e0e10
+Fast-forward
+ README.md | 1 +
+ 1 file changed, 1 insertion(+)
+51e0e10 Document the --help option
+114c9a3 Explain how to run sysprobe in the README
+000cb4c Add Lesson 1.1 tools and repository settings
+\end{terminal}
+\texttt{commit -a} stages every modified tracked file before committing; it
+never adds new, untracked files. \texttt{main} had not moved since
+\texttt{feature/help} was created, so the merge only moved the name
+\texttt{main} from \texttt{114c9a3} to \texttt{51e0e10}: a fast-forward,
+with no new commit.
+
+\labstep{Diverge and make a three-way merge}
+Now create work on both sides:
+\begin{shellcode}[PowerShell or bash]
+git switch -c feature/contract
+# create CONTRACT.md (yesterday's file, or the three lines below)
+git add CONTRACT.md
+git commit -m "Add the sysprobe interface contract"
+git switch main
+# create journal.md with a heading and one line about today
+git add journal.md
+git commit -m "Start the engineering journal"
+git merge --no-edit feature/contract
+git log --oneline --graph --all
+\end{shellcode}
+\begin{lstlisting}[language={},numbers=none,title={\footnotesize\itshape CONTRACT.md (minimal version)}]
+# sysprobe contract
+
+Exit codes: 0 ready, 1 not ready, 2 usage error.
+\end{lstlisting}
+\begin{terminal}
+Merge made by the 'ort' strategy.
+ CONTRACT.md | 3 +++
+ 1 file changed, 3 insertions(+)
+ create mode 100644 CONTRACT.md
+*   16af833 Merge branch 'feature/contract'
+|\
+| * b009851 Add the sysprobe interface contract
+* | 0d16ca6 Start the engineering journal
+|/
+* 51e0e10 Document the --help option
+* 114c9a3 Explain how to run sysprobe in the README
+* 000cb4c Add Lesson 1.1 tools and repository settings
+\end{terminal}
+Read the graph from the bottom up. The two lines of work split after
+\texttt{51e0e10} (the merge base; \texttt{git merge-base 0d16ca6 b009851}
+prints it) and join at \texttt{16af833}. Confirm that the merge commit has
+two parents:
+\begin{shellcode}[PowerShell or bash]
+git cat-file -p HEAD
+\end{shellcode}
+\begin{terminal}[first lines]
+tree 09378644d392ce796a5b3418a1f4d34b4a9d42a7
+parent 0d16ca688b08b6abb3416b654cd57ea2de3a0e70
+parent b009851f35151f008fed3874049d1fc912774da9
+\end{terminal}
+
+\labstep{Provoke and resolve a conflict}
+Change the same line differently on two branches:
+\begin{shellcode}[PowerShell or bash]
+git switch -c feature/status-ready
+# in README.md change "Status: draft" to "Status: ready for review"
+git commit -am "Mark the lab as ready for review"
+git switch main
+# in README.md change "Status: draft" to "Status: in progress (Day 2)"
+git commit -am "Record Day 2 progress in the status line"
+git merge feature/status-ready
+git status --short
+\end{shellcode}
+\begin{terminal}
+Auto-merging README.md
+CONFLICT (content): Merge conflict in README.md
+Automatic merge failed; fix conflicts and then commit the result.
+UU README.md
+\end{terminal}
+The merge stopped, and the exit code was 1, so a script running this merge
+would know it failed. \texttt{UU} means ``unmerged, both modified''. Open
+\texttt{README.md}:
+\begin{lstlisting}[language={},numbers=none]
+<<<<<<< HEAD
+Status: in progress (Day 2)
+=======
+Status: ready for review
+>>>>>>> feature/status-ready
+\end{lstlisting}
+Between \texttt{<<<<<<<} and \texttt{=======} is your side
+(\texttt{HEAD}, that is \texttt{main}); between \texttt{=======} and
+\texttt{>>>>>>>} is theirs. Resolving means \emph{deciding what the file
+should say}, which may be either side, both, or something new. Replace all
+five lines with a single line that keeps both facts:
+\begin{lstlisting}[language={},numbers=none]
+Status: in progress (Day 2), ready for review of Lesson 1.1 tools
+\end{lstlisting}
+Remove every marker, then mark the file resolved by staging it and finish
+the merge:
+\begin{shellcode}[PowerShell or bash]
+git add README.md
+git commit --no-edit
+git log --oneline --graph -3
+\end{shellcode}
+\begin{terminal}
+[main a143c6e] Merge branch 'feature/status-ready'
+*   a143c6e Merge branch 'feature/status-ready'
+|\
+| * 2c1da2a Mark the lab as ready for review
+* | e38971a Record Day 2 progress in the status line
+\end{terminal}
+
+\begin{checkpoint}
+\texttt{git grep -n "<<<<<<<"} prints nothing: no conflict markers remain
+anywhere. Write a \emph{conflict log} entry in \texttt{journal.md}: which
+line conflicted, what each side wanted, what you chose and why. Commit it.
+If a merge goes wrong before you commit, \texttt{git merge --abort} returns
+everything to the state before the merge.
+\end{checkpoint}
+
+\labstep{Collaborate through a remote}
+A \emph{bare} repository has no working tree; it only stores history, which
+is exactly what a server holds. Create one next to your lab, push to it,
+then clone it as a second developer would:
+\begin{shellcode}[PowerShell or bash, from the week1-lab folder]
+git init --bare -b main ../week1-remote.git
+git remote add origin ../week1-remote.git
+git push -u origin main
+\end{shellcode}
+\begin{terminal}
+To ../week1-remote.git
+ * [new branch]      main -> main
+branch 'main' set up to track 'origin/main'.
+\end{terminal}
+\texttt{-u} (``upstream'') links your \texttt{main} to \texttt{origin/main},
+so later \texttt{push} and \texttt{pull} need no arguments. Now play the
+teammate in a second terminal:
+\begin{shellcode}[second terminal]
+cd ..
+git clone week1-remote.git teammate
+cd teammate
+# append a line "Reviewed by <teammate>." to journal.md
+git commit -am "Add review note to the journal"
+git push
+\end{shellcode}
+Back in your own \texttt{week1-lab}, see what changed on the server before
+changing anything locally:
+\begin{shellcode}[first terminal, in week1-lab]
+git fetch
+git status
+git pull --ff-only
+\end{shellcode}
+\begin{terminal}
+From ../week1-remote
+   a143c6e..c69c356  main       -> origin/main
+On branch main
+Your branch is behind 'origin/main' by 1 commit, and can be fast-forwarded.
+  (use "git pull" to update your local branch)
+Updating a143c6e..c69c356
+Fast-forward
+ journal.md | 2 ++
+\end{terminal}
+
+\begin{checkpoint}
+\texttt{git log --oneline -1} in both folders shows the same hash. Two
+repositories that agree on one commit hash agree on the entire history
+behind it, by the Merkle property.
+\end{checkpoint}
+
+\labstep{Undo safely: revert, reset and the reflog}
+\label{step:l12-reflog}
+Make a bad commit, then undo it in the way that is safe for shared
+history:
+\begin{shellcode}[PowerShell or bash]
+# add the line "debug = True" to the end of upper.py
+git commit -am "Turn on debugging in upper"
+git revert --no-edit HEAD
+git log --oneline -3
+\end{shellcode}
+\begin{terminal}
+[main aee6716] Revert "Turn on debugging in upper"
+ 1 file changed, 1 deletion(-)
+aee6716 Revert "Turn on debugging in upper"
+49fcbae Turn on debugging in upper
+c69c356 Add review note to the journal
+\end{terminal}
+\texttt{revert} adds a \emph{new} commit that applies the inverse change.
+History only grows, so it is always safe on commits others already have.
+Its counterpart \texttt{reset} moves the branch name itself, discarding
+commits from the branch:
+\begin{shellcode}[PowerShell or bash]
+git reset --hard HEAD~2
+git log --oneline -2
+git reflog -5
+\end{shellcode}
+\begin{terminal}
+HEAD is now at c69c356 Add review note to the journal
+c69c356 Add review note to the journal
+a143c6e Merge branch 'feature/status-ready'
+c69c356 HEAD@{0}: reset: moving to HEAD~2
+aee6716 HEAD@{1}: revert: Revert "Turn on debugging in upper"
+49fcbae HEAD@{2}: commit: Turn on debugging in upper
+c69c356 HEAD@{3}: pull --ff-only: Fast-forward
+a143c6e HEAD@{4}: commit (merge): Merge branch 'feature/status-ready'
+\end{terminal}
+
+\texttt{HEAD\textasciitilde2} means ``two commits before \texttt{HEAD}''.
+The two commits vanished from \texttt{main}, but not from the repository:
+the \emph{reflog} is a local diary of every position \texttt{HEAD} has had,
+and \texttt{git reset --hard aee6716} would bring them back. By default Git
+keeps reflog entries for 90 days (30 for commits no branch can reach), so
+committed work is very hard to lose. Uncommitted work is another matter.
+
+\begin{pitfall}{\texttt{reset --hard} destroys uncommitted changes}
+\texttt{reset} has three modes. \texttt{--soft} moves only the branch;
+\texttt{--mixed} (the default) also resets the index; \texttt{--hard} also
+overwrites the working tree. Edits that were never committed are not in the
+object store or the reflog, and \texttt{--hard} deletes them permanently.
+Run \texttt{git status} first, and never \texttt{reset} commits that you
+have already pushed to a shared branch: use \texttt{revert}.
+\end{pitfall}
+
+Your \texttt{main} and \texttt{origin/main} now point to the same commit
+again (\texttt{git status} confirms it). Finish by deleting the merged
+feature branches with \texttt{git branch -d <name>}; \texttt{-d} refuses to
+delete a branch whose commits are not merged, so it cannot lose work.
+
+\subsubsection*{Troubleshooting}
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.2cm}
+    >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Symptom} & \textbf{Likely cause} & \textbf{Fix}\\
+\midrule
+\texttt{Author identity unknown} & \texttt{user.name} or \texttt{user.email} not set & Step 1\\
+A text editor opens during commit or merge & Git needs a message and you gave none & Write it, save, close; or pass \texttt{-m} / \texttt{--no-edit}. Set your editor with \texttt{git config --global core.editor "code --wait"}\\
+\texttt{LF will be replaced by CRLF} & Windows line-ending conversion & Harmless once \texttt{.gitattributes} is committed\\
+A file you ignored still appears in commits & It was tracked before it was ignored & \texttt{git rm --cached <file>}, then commit\\
+\texttt{error: Your local changes would be overwritten} & Uncommitted edits conflict with the branch you are switching to & Commit them, or set them aside with \texttt{git stash} and later \texttt{git stash pop}\\
+Push rejected: \texttt{fetch first} / \texttt{non-fast-forward} & The remote has commits you do not have & \texttt{git pull}, resolve if needed, push again; never \texttt{--force} on a shared branch\\
+\texttt{HEAD\textasciicircum\{tree\}} fails in PowerShell & Braces are PowerShell syntax & Quote it: \texttt{'HEAD\textasciicircum\{tree\}'}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsubsection*{Stretch Challenges}
+\begin{enumerate}
+  \item \textbf{Find a bug by bisection.} Create ten commits that each
+        change \texttt{upper.py} slightly, with one in the middle that
+        breaks it. Use \texttt{git bisect start}, \texttt{git bisect bad},
+        \texttt{git bisect good <hash>} to find the breaking commit, then
+        automate the search with \texttt{git bisect run python upper\_check.py},
+        where the script exits 0 for good and 1 for bad. Explain why the
+        search needs about $\log_2 n$ steps for $n$ commits, and why exit
+        codes (Lesson~1.1) are what make it automatable.
+  \item \textbf{Walk the object store.} Write a Python script that, given a
+        commit hash, prints every blob reachable from its tree with its
+        path, using only \texttt{subprocess} calls to
+        \texttt{git cat-file -p}. Compare your output with
+        \texttt{git ls-tree -r <hash>}.
+  \item \textbf{Tag a release.} Create an annotated tag
+        \texttt{week1-day2} with \texttt{git tag -a}, push it, and inspect
+        it with \texttt{git cat-file -p}. What new object type appears, and
+        what does it point to?
+\end{enumerate}
+
+% ---------------------------------------------------------------------
+\subsection{Architecture and Communication Studio}
+\label{ssec:l12-studio}
+
+\begin{studio}{reading a history}
+A commit graph is a document that tells the story of a project. Using the
+output of \texttt{git log --oneline --graph --all} from your repository,
+write a one-paragraph narrative (about 120 words) for a reviewer who was
+absent today: what was built, in what order, where work happened in
+parallel, where it was combined, and the one conflict and how it was
+resolved. Refer to commits by short hash. Then mark the one commit you would
+split or reword with hindsight, and say why.
+\end{studio}
+
+\begin{studio}{a team's Git conventions}
+Write \texttt{CONTRIBUTING.md} for the course repository, at most one page,
+covering: branch naming (for example \texttt{feature/<topic>},
+\texttt{fix/<topic>}); commit message format, with one good and one bad
+example; how and when branches are merged into \texttt{main}; the rule for
+conflicts (who resolves them, and the conflict-log entry); the rules for
+secrets and for force-pushing; and the purpose of \texttt{.gitattributes}.
+Every rule must carry a one-clause reason (``because\ldots''). Rules without
+reasons are not followed for long.
+\end{studio}
+
+\begin{studio}{the two-minute explanation}
+A teammate proposes running \texttt{git push --force} on \texttt{main} ``to
+clean up the history''. In two minutes, explain using the object model why
+this is dangerous: what a push moves, what happens to commits that only
+your teammates have, why \texttt{revert} is the safe alternative, and what
+you would agree to instead. Assess yourself with the rubric from
+Lesson~1.1 (purpose, accuracy, audience, trade-off, time).
+\end{studio}
+
+% ---------------------------------------------------------------------
+\subsection{Lesson Summary}
+\begin{itemize}
+  \item Git stores \textbf{blobs} (file content), \textbf{trees}
+        (directories) and \textbf{commits} (snapshots with parents), each
+        named by the hash of its content. One commit hash certifies the whole
+        history behind it.
+  \item \textbf{Branches}, \texttt{HEAD} and \texttt{origin/main} are
+        references: small, movable names for commits. History is a DAG.
+  \item Changes move from the \textbf{working tree} to the \textbf{index}
+        (\texttt{add}) to the \textbf{repository} (\texttt{commit});
+        \texttt{diff} and \texttt{diff --staged} compare adjacent trees.
+  \item A merge is a \textbf{fast-forward} when only one side moved, and a
+        \textbf{three-way merge} against the merge base otherwise. Conflicts
+        are decisions, recorded with a conflict log.
+  \item \texttt{fetch} looks, \texttt{pull} integrates, \texttt{push}
+        publishes; the server accepts only fast-forwards unless forced.
+  \item \texttt{revert} undoes by adding history and is safe when shared;
+        \texttt{reset} moves a branch; the reflog recovers committed work;
+        nothing recovers uncommitted work destroyed by \texttt{--hard}.
+\end{itemize}
+
+\subsection{Self-Check}
+\begin{enumerate}[label=\textbf{S\arabic*.}]
+  \item Two developers on different continents add a file containing
+        exactly the same bytes. Will Git give the two blobs the same hash?
+        Will their two commits have the same hash?
+  \item Why does creating a branch take almost no time or space, regardless
+        of the size of the project?
+  \item You ran \texttt{git add notes.md}, edited \texttt{notes.md} again,
+        and ran \texttt{git commit}. Which version of the file is in the
+        commit?
+  \item After \texttt{git merge feature/x}, no new commit appeared in the
+        log. What kind of merge happened, and what was true about
+        \texttt{main} beforehand?
+  \item Name the three commits Git uses in a three-way merge, and say how
+        it decides a region's result when only one side changed it.
+  \item What is the difference between \texttt{git fetch} and
+        \texttt{git pull}, and why might you run \texttt{fetch} first?
+  \item A bad commit has already been pushed to the shared \texttt{main}.
+        Which command undoes it, and why not \texttt{reset}?
+  \item You ran \texttt{git reset --hard HEAD\textasciitilde1} by mistake.
+        How do you recover the commit, and what could not be recovered?
+\end{enumerate}
+
+\subsubsection*{Answers}
+\begin{enumerate}[label=\textbf{S\arabic*.}]
+  \item The blobs: yes, a blob's hash depends only on its content. The
+        commits: almost certainly not, because a commit's hash also covers
+        its parents, author, timestamps and message.
+  \item A branch is a small file containing one commit hash; no files or
+        objects are copied.
+  \item The version at the time of \texttt{git add}. A commit records the
+        index, not the working tree; the later edit remains unstaged.
+  \item A fast-forward: \texttt{main} had no commits of its own since the
+        branch was created, so Git only moved the name \texttt{main}.
+  \item Ours, theirs and the merge base (their latest common ancestor). If
+        only one side changed a region relative to the base, that side's
+        version is taken.
+  \item \texttt{fetch} only downloads and updates \texttt{origin/*};
+        \texttt{pull} also integrates into your branch. Fetching first lets
+        you inspect incoming work (\texttt{git log main..origin/main})
+        before it changes your files.
+  \item \texttt{git revert <hash>}: it adds an inverse commit, so nobody's
+        history is rewritten. \texttt{reset} followed by a force-push would
+        remove commits that teammates already have.
+  \item Find the commit in \texttt{git reflog} and \texttt{git reset --hard
+        <hash>} (or create a branch at it). Uncommitted edits destroyed by
+        \texttt{--hard} cannot be recovered by Git.
+\end{enumerate}
+
+\subsection{Deliverables for Today}
+\begin{itemize}
+  \item \texttt{week1-lab} as a Git repository whose
+        \texttt{git log --oneline --graph --all} shows a root commit, a
+        fast-forward, a three-way merge and a resolved conflict.
+  \item The bare remote \texttt{week1-remote.git} and the
+        \texttt{teammate} clone, in sync with your \texttt{main}.
+  \item The conflict log and your answers on the object model in
+        \texttt{journal.md}, committed.
+  \item The history narrative, \texttt{CONTRIBUTING.md} (committed) and your
+        two-minute explanation with a self-assessment.
+\end{itemize}
+From today on, every lab ends with a commit, and every deliverable is
+reviewed from the repository, not from loose files.
+
+\subsection{Further Reading}
+\begin{itemize}
+  \item Chacon and Straub, \emph{Pro Git}~\cite{chacon2014progit}:
+        chapter~2 (Git basics), chapter~3 (branching), and chapter~10
+        (Git internals), which builds objects by hand with plumbing
+        commands.
+  \item Merkle~\cite{merkle1988signature}, for the hash-tree construction
+        behind Git's integrity guarantees.
+  \item Stevens et al.~\cite{stevens2017shattered}, on the SHA-1
+        collision, and Git's hash-function transition
+        document~\cite{gitdocs_hashtransition}.
+  \item The Conventional Commits specification~\cite{conventionalcommits}.
+\end{itemize}
